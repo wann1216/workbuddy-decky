@@ -276,13 +276,15 @@ def _human_uptime():
     return "%d 分钟" % max(m, 1)
 
 
-def _curl_json(url, headers=(), timeout=12, follow=False, tries=6):
+def _curl_json(url, headers=(), timeout=12, follow=False, tries=10):
     """用 curl 取 JSON，失败自动重试。
 
     两个实测结论：
-    1) 这台机器到 ghcr.io 的单次连接成功率只有 ~65%（TLS 层
-       `unexpected eof while reading`，时好时坏，和系统无关），
-       所以必须重试。失败是秒级快速失败，重试成本低。
+    1) 这条路被干扰得很厉害：实测同一时刻 百度 6/6、deepseek 6/6，
+       但 ghcr.io 只有 4/6、github.com 只有 2/6 —— 不是本机网络问题，
+       是到 GitHub 的国际线路被干扰（TLS 层 `unexpected eof while reading`，
+       curl rc=35）。掌机侧治不了根因，只能重试。
+       失败是秒级快速失败，所以把重试拉到 10 次，代价很小。
     2) 用 curl 而不是 urllib 也不够 —— 两边都会撞这个错误，但 curl 能
        明确拿到 rc=35 便于判断，且行为稳定（urllib 会抛各种 INTERNAL_ERROR）。
     """
@@ -311,7 +313,7 @@ def _curl_json(url, headers=(), timeout=12, follow=False, tries=6):
             else:
                 last = (r.stderr or b"").decode("utf-8", "replace").strip() or "rc=%d" % r.returncode
         if i + 1 < tries:
-            time.sleep(0.4)
+            time.sleep(0.25)
     return None, last[:140]
 
 
@@ -367,9 +369,24 @@ LOG_UNITS = {
     "armada-powerd": "功耗策略",
     "armada-control": "Armada 特权设置服务",
     "upower": "电池管理",
+    # Steam 不是 systemd unit，所以这里放的是 Steam 会话实际相关的几个服务：
+    # steamos-manager 是 SteamOS 管理层，armada-guestos 给 Steam 的 x86 兼容层铺根文件系统。
+    "steamos-manager": "SteamOS 管理层",
+    "armada-guestos": "Steam 的 FEX x86 兼容层",
+    "armada-ssc": "陀螺仪传感器",
+    "armada-battery-watchdog": "电池看门狗（防 BMS 断电）",
 }
 POWER_CONF = Path("/etc/armada/power-profiles.conf")
 GAME_TWEAKS = Path("/etc/armada/game-tweaks.json")
+
+
+def _norm_key(x):
+    """把名字归一化成纯小写字母数字，用于跨写法匹配。
+
+    `PluginLoader` / `plugin_loader` / `plugin_loader.service` 归一后都是
+    `pluginloader`，这样日志行里的进程名和 unit 名才能对上。
+    """
+    return re.sub(r"[^a-z0-9]", "", str(x).lower())
 
 
 def _journal(args, timeout=25):
@@ -396,8 +413,14 @@ def logs(arg=""):
             x, re.I)]
         counts = {}
         for ln in bad:
+            n = _norm_key(ln)
             for u in LOG_UNITS:
-                if ("%s[" % u) in ln:
+                # 日志行里 unit 名的写法有三种，必须都能认：
+                #   进程自己打：`PluginLoader[12610]: ...`   ← 大小写和 unit 名不同！
+                #   自己的全名：`wb-inbox[1234]: ...`
+                #   systemd 代打：`systemd[1]: plugin_loader.service: Failed ...`
+                # 之前只匹配 `unit[`，一个都认不出，counts 永远是空。
+                if _norm_key(u) in n:
                     counts[u] = counts.get(u, 0) + 1
                     break
         if not bad:
@@ -487,6 +510,46 @@ def power_status():
             continue
     temps.sort(reverse=True)
 
+    # GPU：真实上限不在配置文件里（performance 档没配 gpu_max），
+    # 得看 devfreq。armada-powerd 自己也是从 /sys/class/devfreq/*.gpu 读的，
+    # 节点名是 3d00000.gpu（Adreno），档位 220~680MHz。
+    def gmhz(v):
+        """devfreq 的频率单位是 **Hz**（680000000），不是 CPU 那种 kHz。
+        之前直接套用 CPU 的换算，显示成 680000 MHz，离谱。"""
+        try:
+            return "%d MHz" % (int(v) // 1000000)
+        except (TypeError, ValueError):
+            return "?"
+
+    gpu = {}
+    import glob as _g2
+    for d in _g2.glob("/sys/class/devfreq/*.gpu"):
+        cur_g = _read_text(Path(d) / "cur_freq")
+        max_g = _read_text(Path(d) / "max_freq")
+        min_g = _read_text(Path(d) / "min_freq")
+        gov_g = _read_text(Path(d) / "governor")
+        avail = _read_text(Path(d) / "available_frequencies").split()
+        try:
+            freqs = [int(x) for x in avail]
+        except ValueError:
+            freqs = []
+        stock = max(freqs) if freqs else (int(max_g) if max_g.isdigit() else 0)
+        try:
+            pct = round(int(max_g) * 100.0 / stock) if stock else None
+        except (TypeError, ValueError):
+            pct = None
+        gpu = {
+            "dev": Path(d).name,
+            "governor": gov_g,
+            "cur": gmhz(cur_g),
+            "min": gmhz(min_g),
+            "max": gmhz(max_g),
+            "stock_max": gmhz(str(stock)) if stock else "",
+            "max_percent": pct,
+            "levels": len(freqs),
+        }
+        break
+
     batt = _read_text(Path("/sys/class/power_supply/battery/capacity"))
     tweaks = {}
     try:
@@ -499,8 +562,10 @@ def power_status():
         bits.append("档位 %s" % default)
     if gov:
         bits.append("CPU %s %s~%s" % (gov, mhz(fmin), mhz(fmax)))
-    if cur.get("gpu_max"):
-        bits.append("GPU 上限 %s" % cur["gpu_max"])
+    if gpu.get("max"):
+        bits.append("GPU %s（上限 %s%s）" % (
+            gpu["cur"], gpu["max"],
+            "" if gpu.get("max_percent") is None else " / %d%%" % gpu["max_percent"]))
     if temps:
         bits.append("最高 %.1f°C" % temps[0])
     if batt:
@@ -511,6 +576,7 @@ def power_status():
         "profile": default,
         "profiles": profiles,
         "cpu": {"governor": gov, "min": mhz(fmin), "max": mhz(fmax)},
+        "gpu": gpu,
         "gpu_max": cur.get("gpu_max", ""),
         "temps_top": ["%.1f°C" % t for t in temps[:4]],
         "temp_max": ("%.1f°C" % temps[0]) if temps else "",

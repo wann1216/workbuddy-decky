@@ -724,6 +724,9 @@ def _load_plugin_main():
         name = "wb_plugin_web"
         if name in sys.modules:
             return sys.modules[name], ""
+        # 跳过插件里的启动自检：它是模块级调用，而这里每个 HTTP 请求
+        # 都是新进程、都会重新 import，不跳过的话每个请求多两次外网连接。
+        os.environ.setdefault("WB_SKIP_SELFTEST", "1")
         spec = importlib.util.spec_from_file_location(name, str(p))
         m = importlib.util.module_from_spec(spec)
         sys.modules[name] = m

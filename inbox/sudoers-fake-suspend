@@ -1,0 +1,3 @@
+# 远程重启前置：假休眠中先唤醒再 reboot（否则 logind 会拒绝 reboot）
+armada ALL=(root) NOPASSWD: /usr/libexec/armada/fake-suspend wake
+armada ALL=(root) NOPASSWD: /usr/libexec/armada/fake-suspend status

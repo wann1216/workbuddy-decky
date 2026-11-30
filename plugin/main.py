@@ -44,8 +44,18 @@ def _open(req):
 
 
 def _net_selftest():
-    """启动时探一次网络，把 Decky 内嵌解释器的 TLS 情况写进日志（排障用）。"""
+    """启动时探一次网络，把 Decky 内嵌解释器的 TLS 情况写进日志（排障用）。
+
+    **为什么要有开关**：这是模块级调用，而 web 端是 socat fork 模式 ——
+    每个 HTTP 请求都是新 Python 进程、都会重新 import 本文件，于是**每个请求**
+    都会额外发 2 个外网请求（deepseek + baidu）。实测 20 分钟 33 条 selftest 日志。
+    所以 web 端加载时用 WB_SKIP_SELFTEST=1 跳过；Decky 正常加载时仍会跑，
+    那才是真正需要的「启动诊断」。
+    """
     import threading
+
+    if os.environ.get("WB_SKIP_SELFTEST"):
+        return
 
     def run():
         try:

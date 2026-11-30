@@ -205,11 +205,52 @@ inbox/inbox_handler.py  收件箱的一次性请求处理器（由 socat 每连�
 | `df` | 磁盘占用 |
 | `system-info [check]` | 系统版本 / 渠道 / 内核 / 运行时长；`check` 时联网查渠道有没有新版 |
 | `logs [unit]` | 服务日志（**只读**）；留空=最近 1 小时错误总览，填 unit 名看详情 |
-| `power-status` | 功耗档位 / CPU 频率 / 温度 / 电量（**只读**，不能改） |
+| `power-status` | 功耗档位 / CPU 频率 / **GPU 频率与上限** / 温度 / 电量（**只读**，不能改） |
 | `decky-status` / `decky-refresh` / `decky-repair` / `decky-rollback` | Decky 状态、刷新、修复、回滚 |
 | `steam-shortcut <名称\|exe>` | 写 Steam 快捷方式 |
 
 调用链：`index.js → callable → main.py → GET /i/<token>/exec?cmd=… → installer.exec_host()`
+
+### `logs` 能看哪些服务
+
+只开放这 11 个 unit（`journalctl` 能读全系统日志，不开任意 unit 是在收信息读取面）：
+
+```
+plugin_loader      Decky 插件加载器        armada-powerd          功耗策略
+wb-inbox           手机收件箱（8790）      armada-control         Armada 特权设置
+wb-device          本地运维端口（8765）    armada-ssc             陀螺仪传感器
+wb-decky-guard     自动回滚点守护          armada-battery-watchdog 电池看门狗
+upower             电池管理                steamos-manager        SteamOS 管理层
+                                          armada-guestos         Steam 的 FEX 兼容层
+```
+
+> Steam 本身不是 systemd unit，所以「看 Steam 日志」实际看的是 `steamos-manager` 和
+> `armada-guestos` 这两个支撑它的服务。
+
+两个实现上的坑（都写进注释了）：
+
+1. **不能按 `-p warning` 筛**。`plugin_loader` 的报错打到 stdout，journald 记为 info 级，
+   `-p warning` 一条都抓不到，会得出「没有告警」这种与事实相反的结论。
+   现在抓 400 行日志，自己按关键词筛。
+2. **unit 名在日志里有三种写法**：`PluginLoader[1234]`（进程名，大小写都不同）、
+   `wb-inbox[1234]`、`systemd[1]: wb-inbox.service: ...`。统一做归一化
+   （小写 + 去掉非字母数字）再匹配，否则按服务统计永远是空的。
+
+### `power-status` 的 GPU 从哪读
+
+配置文件 `/etc/armada/power-profiles.conf` 里只有 `default_profile` 和 `balanced` 档的
+`gpu_max=0.80`，**performance 档根本没写 GPU 上限**——所以光读配置会得到空值。
+
+真实值在 `/sys/class/devfreq/3d00000.gpu/`（`armada-powerd` 自己也是从这里读的）：
+
+```
+governor  simple_ondemand
+cur/max   680 / 680 MHz      ← performance 档把 GPU 锁在最高频（min=max=680）
+档位      220 295 348 401 475 550 615 680 MHz（共 8 档）
+```
+
+注意单位：devfreq 是 **Hz**，而 CPU 的 `cpufreq` 是 **kHz**，不能共用同一个换算函数
+（踩过：直接套用会显示成 680000 MHz）。
 
 ### 能力边界：做不到就直说
 
@@ -631,8 +672,8 @@ IP 这样定：`WB_HOST` 环境变量 > `~/.config/wbdev/host` 缓存 > **自动
 # 2) 打发布包
 python3 tools/build_release.py           # 产物 dist/workbuddy-decky.zip
 # 3) 提交并打 tag
-git add -A && git commit -m "feat: ..." && git tag v1.0.1 && git push --tags
-# 4) 在 GitHub 上建 Release（tag 填 v1.0.1），把 dist/workbuddy-decky.zip 传上去
+git add -A && git commit -m "feat: ..." && git tag v1.0.3 && git push --tags
+# 4) 在 GitHub 上建 Release（tag 填 v1.0.3），把 dist/workbuddy-decky.zip 传上去
 ```
 
 > `releases/latest` 只会返回**正式版**，预发布（勾了 pre-release 的）不会被自动更新选中。
