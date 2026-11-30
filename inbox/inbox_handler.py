@@ -251,21 +251,15 @@ details.maint[open]>summary .arrow{transform:rotate(90deg)}
     </div>
     <!-- 发到收件箱退到下面整宽——带附件时才用它，属于次要路径 -->
     <button id="send" class="btn ghost wide" type="button">发到收件箱</button>
+    <!-- 对话结果就显示在这张卡片里（原来单独一张「直接对话」卡已删）。
+         空的 div 不占高度，只有真的发了对话才出现气泡。 -->
+    <div class="chat short" id="talk" style="margin-top:14px"></div>
     <!-- 三个按钮统一用 ghost（浅灰底 + 深色字），跟页面其它浅灰控件一致；
          原来「直接对话」用 primary 蓝底，在浅色页面上过于跳，用户要求改掉。 -->
     <p class="hint">回车直接发送对话；Shift+回车换行。带附件时请用「发到收件箱」。</p>
     <input id="file" type="file" multiple>
     <div id="files" class="files"></div>
     <div id="msg" class="msg"></div>
-  </section>
-
-  <section class="card" id="talkCard" style="margin-top:14px">
-    <div class="head">
-      <h2>直接对话</h2>
-      <span class="count">不经过 Decky</span>
-    </div>
-    <div class="chat short" id="talk"></div>
-    <p class="hint">在上面那个框里输入，回车即发送；这里只显示来往内容。</p>
   </section>
 
   <section class="card" id="chatCard" style="margin-top:14px">
@@ -533,9 +527,10 @@ async function askSend(){
   ta.value='';
   const m0=document.querySelector('#msg');
   if(m0){ m0.className=''; m0.textContent=''; }
-  // 发完把视角带到对话区，否则手机上点完看不出有反应
-  const card=document.querySelector('#talkCard');
-  if(card) card.scrollIntoView({block:'nearest',behavior:'smooth'});
+  // 发完把视角带到气泡区，否则手机上点完看不出有反应。
+  // 原来的 #talkCard 独立卡片已删，容器 #talk 现在就在发送卡片里。
+  const box0=document.querySelector('#talk');
+  if(box0) box0.scrollIntoView({block:'nearest',behavior:'smooth'});
   const old=btn.textContent;
   btn.disabled=true; btn.textContent='思考中…';
   const b=talkAdd('ai','思考中…');
