@@ -545,13 +545,29 @@ class Handler(BaseHTTPRequestHandler):
     # ---- 工具方法
     def _json(self, code, obj, extra=None):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            # 客户端提前断开是常态（手机切页面、脚本超时），
+            # 让它冒到 socketserver 只会刷 30 行堆栈，掩盖真正的错误。
+            self.close_connection = True
+
+    def handle_one_request(self):
+        """同样吃掉「客户端跑了」这一类异常。
+
+        socketserver 默认会把 BrokenPipe/ConnectionReset 打成完整 traceback，
+        而这两种在局域网 + 手机端场景下几乎每分钟都会发生一次。
+        """
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def _authed(self):
         tok = ""

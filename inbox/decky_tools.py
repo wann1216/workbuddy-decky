@@ -356,6 +356,171 @@ def _ghcr_version(channel):
     return labels.get("org.opencontainers.image.version"), ""
 
 
+# 允许看日志的 unit —— 白名单，不接受任意 unit 名。
+# 理由：journalctl 能读到系统里几乎所有日志，这等于一个信息读取面，
+# 限定在「排障真正会用到的那几个」就够，别开成任意读取。
+LOG_UNITS = {
+    "plugin_loader": "Decky 插件加载器",
+    "wb-inbox": "手机收件箱服务（8790）",
+    "wb-device": "本地运维端口（8765）",
+    "wb-decky-guard": "自动回滚点守护",
+    "armada-powerd": "功耗策略",
+    "armada-control": "Armada 特权设置服务",
+    "upower": "电池管理",
+}
+POWER_CONF = Path("/etc/armada/power-profiles.conf")
+GAME_TWEAKS = Path("/etc/armada/game-tweaks.json")
+
+
+def _journal(args, timeout=25):
+    return _run(["/usr/bin/journalctl"] + args + ["--no-pager", "-o", "short-iso"], timeout=timeout)
+
+
+def logs(arg=""):
+    """看白名单 unit 的日志。arg 留空=总览（最近告警），arg=unit 名=看该 unit 尾部。"""
+    key = (arg or "").strip()
+    if not key:
+        # 总览：最近 1 小时所有白名单 unit 的日志，自己按关键词筛错误。
+        #
+        # 注意**不能**用 journalctl -p warning：实测 plugin_loader 的报错是
+        # 打到 stdout 的（`get_latest_version: failed with <urlopen error ...>`），
+        # journald 记为 info 级，-p warning 一条都抓不到 —— 会给出「没有告警」
+        # 这种与事实相反的结论，比不查更坏。
+        args = ["--since", "-1h", "-n", "400"]
+        for u in LOG_UNITS:
+            args += ["-u", u]
+        rc, out = _journal(args)
+        lines = [x for x in out.splitlines() if x.strip() and not x.startswith("-- ")]
+        bad = [x for x in lines if re.search(
+            r"\b(error|failed|failure|fatal|denied|crash|refused|unable|exception)\b",
+            x, re.I)]
+        counts = {}
+        for ln in bad:
+            for u in LOG_UNITS:
+                if ("%s[" % u) in ln:
+                    counts[u] = counts.get(u, 0) + 1
+                    break
+        if not bad:
+            msg = "最近 1 小时查了 %d 行日志，没发现错误" % len(lines)
+        else:
+            msg = "最近 1 小时 %d 行日志里有 %d 行像错误" % (len(lines), len(bad))
+        return {
+            "ok": True,
+            "scope": "最近 1 小时（全部级别，按关键词筛）",
+            "units": sorted(LOG_UNITS),
+            "scanned": len(lines),
+            "counts": counts,
+            "recent": bad[-12:],
+            "message": msg,
+        }
+
+    if key not in LOG_UNITS:
+        return {"ok": False,
+                "error": "只能看这几个的日志：%s" % "、".join(sorted(LOG_UNITS)),
+                "available": sorted(LOG_UNITS)}
+
+    rc, out = _journal(["-u", key, "-n", "40"])
+    lines = [x for x in out.splitlines() if x.strip() and not x.startswith("-- ")]
+    # 顺手标出错误行，模型更容易抓到重点
+    errs = [x for x in lines if re.search(r"\b(error|failed|fatal|denied|crash)\b", x, re.I)]
+    return {
+        "ok": True,
+        "unit": key,
+        "desc": LOG_UNITS[key],
+        "lines": lines,
+        "error_lines": errs[-8:],
+        "message": "%s：%d 行日志，其中 %d 行像错误" % (LOG_UNITS[key], len(lines), len(errs)),
+    }
+
+
+def _conf_profile():
+    """解析 /etc/armada/power-profiles.conf，返回 (默认档, {档名: {k: v}})。"""
+    default, profiles, cur = "", {}, ""
+    try:
+        txt = POWER_CONF.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "", {}
+    for raw in txt.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            cur = line[1:-1].strip()
+            if cur.startswith("profile."):
+                cur = cur.split(".", 1)[1]
+                profiles.setdefault(cur, {})
+            else:
+                cur = ""
+            continue
+        if "=" in line:
+            k, _, v = line.partition("=")
+            k, v = k.strip(), v.strip()
+            if cur:
+                profiles.setdefault(cur, {})[k] = v
+            elif k == "default_profile":
+                default = v
+    return default, profiles
+
+
+def power_status():
+    """功耗档位与热/电状态 —— **只读**，不改任何东西。"""
+    default, profiles = _conf_profile()
+    cur = profiles.get(default) or {}
+    gov = _read_text(Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"))
+    fmin = _read_text(Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq"))
+    fmax = _read_text(Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq"))
+
+    def mhz(v):
+        try:
+            return "%d MHz" % (int(v) // 1000)
+        except (TypeError, ValueError):
+            return "?"
+
+    # 温度：这台机器有 41 个 zone，只报最高的几个
+    temps = []
+    import glob as _glob
+    for f in _glob.glob("/sys/class/thermal/thermal_zone*/temp"):
+        v = _read_text(Path(f))
+        try:
+            temps.append(int(v) / 1000.0)
+        except (TypeError, ValueError):
+            continue
+    temps.sort(reverse=True)
+
+    batt = _read_text(Path("/sys/class/power_supply/battery/capacity"))
+    tweaks = {}
+    try:
+        tweaks = json.loads(GAME_TWEAKS.read_text(encoding="utf-8")).get("global") or {}
+    except (OSError, ValueError):
+        pass
+
+    bits = []
+    if default:
+        bits.append("档位 %s" % default)
+    if gov:
+        bits.append("CPU %s %s~%s" % (gov, mhz(fmin), mhz(fmax)))
+    if cur.get("gpu_max"):
+        bits.append("GPU 上限 %s" % cur["gpu_max"])
+    if temps:
+        bits.append("最高 %.1f°C" % temps[0])
+    if batt:
+        bits.append("电量 %s%%" % batt)
+
+    return {
+        "ok": True,
+        "profile": default,
+        "profiles": profiles,
+        "cpu": {"governor": gov, "min": mhz(fmin), "max": mhz(fmax)},
+        "gpu_max": cur.get("gpu_max", ""),
+        "temps_top": ["%.1f°C" % t for t in temps[:4]],
+        "temp_max": ("%.1f°C" % temps[0]) if temps else "",
+        "battery": batt + "%" if batt else "",
+        "game_cores": tweaks,
+        "note": "只读：这里只报告当前状态，不修改任何功耗设置",
+        "message": " · ".join(bits) or "读不到功耗信息",
+    }
+
+
 def system_info(check=False):
     """系统版本与渠道。check=True 时额外联网比对渠道最新版（耗时几秒）。"""
     osi = _osinfo()
@@ -1211,6 +1376,10 @@ def handle(cmd, arg=""):
     if cmd == "decky-find":
         it = find_plugin(arg)
         return {"ok": bool(it), "plugin": it, "query": arg}
+    if cmd == "logs":
+        return logs(arg)
+    if cmd == "power-status":
+        return power_status()
     if cmd == "system-info":
         return system_info(check=str(arg).strip().lower() in ("check", "1", "yes", "true"))
     if cmd == "decky-guard":

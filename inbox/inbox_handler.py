@@ -705,7 +705,9 @@ p{margin:0;font-size:15px;line-height:1.6;color:#6e6e73}
 
 
 CHAT_LOG = HOME / ".local" / "share" / "workbuddy-decky" / "chat.jsonl"
-_ACTION_RE = re.compile(r"<<ACTION\s*\{.*?\}\s*>>", re.S)
+# 与插件侧保持一致：容忍模型少写 `>`、`<< ACTION` 中间带空格。
+# 这里只用于「抹掉残留标记」，宽一点没有副作用（它不执行任何东西）。
+_ACTION_RE = re.compile(r"<<\s*ACTION\s*\{.*?\}\s*>{0,2}", re.S)
 
 
 def _load_plugin_main():

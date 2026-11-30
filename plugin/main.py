@@ -630,6 +630,8 @@ ACTION_CMDS = (
     ("jobs", "看最近的安装任务"),
     ("df", "看磁盘占用"),
     ("system-info", "看系统版本/渠道/内核/运行时长；arg=check 会联网查渠道有没有新版"),
+    ("logs", "看服务日志（只读）；arg 留空=最近 1 小时告警总览，arg=unit 名看详情"),
+    ("power-status", "看功耗档位/CPU 频率/温度/电量（只读，不能改）"),
     ("clean-inbox", "清空已收取的收件"),
     ("net-status", "网络通道状态"),
     ("net-direct", "切到「其他」通道（装包联网异常时）"),
@@ -659,6 +661,12 @@ def capability_context():
         "3. 纯知识问答、解释概念、闲聊时**不要**输出动作标记。",
         "4. arg 用绝对路径；不需要参数就填空字符串。",
         "5. 动作失败时如实说失败原因，不要编造成果。",
+        "6. **只能承诺下面清单里有的操作。** 用户要办的事如果没有对应命令"
+        "（改功耗档位/TDP、切系统更新渠道、修休眠唤醒、调风扇、改系统设置、编辑任意文件），"
+        "就直说「这个我在面板里做不到」，并建议他打开电脑用 WorkBuddy 处理。"
+        "**绝对不要**先答应「我帮你改/我帮你调」然后什么都没做 —— 那比直接说做不到更糟。",
+        "7. `logs` 与 `power-status` 是**只读**的：能看到日志与当前功耗/温度，但**改不了**。"
+        "看完可以分析、给建议，但不要说「已经帮你调好了」。",
         "",
         "可用命令：",
     ]
@@ -700,26 +708,95 @@ def inbox_context():
     return "\n".join(lines)
 
 
-ACTION_RE = re.compile(r"<<ACTION\s*(\{.*?\})\s*>>", re.S)
+# 容忍模型写不规范：`>>` 少一个 `>`、`<< ACTION` 中间有空格、JSON 后面跟空格。
+# 实测真的会发生（模型输出过 `<<ACTION {...}>` 单个 `>`），
+# 严格只认 `>>` 会让整条动作链断掉，用户直接看到裸标记。
+ACTION_RE = re.compile(r"<<\s*ACTION\s*(\{.*?\})\s*>{0,2}", re.S)
+ACTION_HEAD = "<<ACTION"
 # 从 ACTION_CMDS 推导，避免「说明里写了但白名单没有」这类不同步
 ALLOWED_ACTIONS = {c for c, _d in ACTION_CMDS} | {"rollback"}
 
 
+def _balanced_json(text, start):
+    """从 text[start] 的 '{' 起做括号配平，返回 (json 片段, 结束位置)。
+
+    用于处理「模型把 JSON 写残了」的情况：配平能捞回大部分，
+    捞不回来也不能把裸标记甩给用户。
+    """
+    depth, in_str, esc = 0, False, False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            continue
+        if c == '"':
+            in_str = True
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1], i + 1
+    return None, start
+
+
 def extract_actions(text):
-    """从模型回复里摘出 <<ACTION {...}>>，返回 (去掉标记的正文, 动作列表)。"""
+    """从模型回复里摘出 <<ACTION {...}>>，返回 (去掉标记的正文, 动作列表)。
+
+    两级解析：
+    1) 正则（已容忍缺 `>`）
+    2) 括号配平兜底 —— 模型写了 `<<ACTION {` 但结尾残缺时仍能救回来；
+       实在解析不了就把这段标记删掉，不让用户看到裸 JSON。
+    """
+    text = text or ""
     acts = []
 
-    def _grab(m):
+    def _take(raw):
         try:
-            obj = json.loads(m.group(1))
+            obj = json.loads(raw)
         except Exception:  # noqa: BLE001
-            return ""
+            return False
+        if not isinstance(obj, dict):
+            return False
         cmd = str(obj.get("cmd") or "").strip()
-        if cmd in ALLOWED_ACTIONS:
-            acts.append({"cmd": cmd, "arg": str(obj.get("arg") or "")})
+        if cmd not in ALLOWED_ACTIONS:
+            return False
+        acts.append({"cmd": cmd, "arg": str(obj.get("arg") or "")})
+        return True
+
+    def _grab(m):
+        _take(m.group(1))
         return ""
 
-    return ACTION_RE.sub(_grab, text or "").strip(), acts[:3]
+    clean = ACTION_RE.sub(_grab, text)
+
+    # 第二轮：处理正则没吃掉的残缺标记
+    out, i = [], 0
+    while True:
+        j = clean.find(ACTION_HEAD, i)
+        if j < 0:
+            out.append(clean[i:])
+            break
+        out.append(clean[i:j])
+        k = clean.find("{", j)
+        if k < 0 or k - j > 40:          # 标记后面没跟 JSON，整段丢掉
+            nl = clean.find("\n", j)
+            i = nl if nl > 0 else len(clean)
+            continue
+        js, end = _balanced_json(clean, k)
+        if js and _take(js):
+            i = end
+        elif js:
+            i = end                       # JSON 合法但命令不认识：静默丢弃
+        else:
+            nl = clean.find("\n", j)
+            i = nl if nl > 0 else len(clean)
+    return "".join(out).strip(), acts[:3]
 
 
 CHAT_LOG = Path.home() / ".local/share/workbuddy-decky/chat.jsonl"

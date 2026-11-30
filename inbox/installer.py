@@ -659,6 +659,8 @@ HOST_CMDS = {
     "jobs": "最近安装任务",
     "df": "磁盘占用",
     "system-info": "系统版本与更新渠道（arg=check 时联网查渠道最新版）",
+    "logs": "服务日志（只读；arg 留空=最近 1 小时告警，arg=unit 名看详情）",
+    "power-status": "功耗档位/CPU 频率/温度/电量（只读）",
     "clean-inbox": "清空已收取的收件",
     "rollback": "回滚指定任务（需 id）",
     "install": "按路径安装（需 path）",
@@ -844,7 +846,7 @@ def exec_host(cmd, arg=""):
         return _net(cmd)
 
     if cmd in ("decky-status", "decky-refresh", "decky-find", "decky-guard", "decky-versions",
-               "system-info",
+               "system-info", "logs", "power-status",
                "decky-backup", "decky-rollback", "decky-repair", "decky-plugin-fix",
                "analyze", "steam-shortcut", "steam-restart"):
         if _dt is None:

@@ -204,10 +204,28 @@ inbox/inbox_handler.py  收件箱的一次性请求处理器（由 socat 每连�
 | `analyze <path>` | 看压缩包结构 |
 | `df` | 磁盘占用 |
 | `system-info [check]` | 系统版本 / 渠道 / 内核 / 运行时长；`check` 时联网查渠道有没有新版 |
+| `logs [unit]` | 服务日志（**只读**）；留空=最近 1 小时错误总览，填 unit 名看详情 |
+| `power-status` | 功耗档位 / CPU 频率 / 温度 / 电量（**只读**，不能改） |
 | `decky-status` / `decky-refresh` / `decky-repair` / `decky-rollback` | Decky 状态、刷新、修复、回滚 |
 | `steam-shortcut <名称\|exe>` | 写 Steam 快捷方式 |
 
 调用链：`index.js → callable → main.py → GET /i/<token>/exec?cmd=… → installer.exec_host()`
+
+### 能力边界：做不到就直说
+
+白名单既是安全边界，也是能力上界。所以提示词里有两条硬规则：
+
+1. **只能承诺清单里有的操作**。像改 TDP/功耗档位、切系统更新渠道、修休眠唤醒、调风扇、
+   改系统设置这类事情，面板里**没有**对应命令 —— 必须直说「这个我在面板里做不到」，
+   并建议去电脑上用 WorkBuddy。**先答应再什么都不做，比直接说做不到更糟。**
+2. **`logs` / `power-status` 是只读的**。能看到状态、给建议，但改不了，不许说「已经帮你调好了」。
+
+实测对比（同一句「休眠后按电源键不亮屏」）：
+
+| | 回复 |
+|---|---|
+| 没有边界规则 | 「我可以帮你切渠道/回滚，说一声我就动手」← **白名单里根本没有切渠道的命令** |
+| 有边界规则 | 「这个我在面板里做不到——修休眠唤醒要改系统设置，不在我能执行的命令里。建议打开电脑用 WorkBuddy」 |
 
 ## deb：没有 dpkg 的系统怎么装
 
@@ -420,6 +438,8 @@ armada ALL=(root) NOPASSWD: /usr/bin/chown -R armada\:armada /var/home/armada/ho
 | 「现在系统什么版本」 | 调 `system-info` → 「Armada 20261129.96fc8fc，渠道 testing，内核 7.2.6」 |
 | 「有没有新版本」 | 调 `system-info check` → 联网比对渠道最新版，「已是最新」或「渠道最新为 xxx」 |
 | 「有哪些版本可以回滚」 | 调 `decky-versions` → 列出当前版本与可用备份 |
+| 「最近有没有服务报错」 | 调 `logs` → 「400 行日志里 12 行像错误，都是 SSL/DNS 联网失败，插件本身没坏」 |
+| 「游戏卡帮我优化」 | 调 `power-status` + `df` + `system-info` → 「档位已是 performance、58°C 不算过热，卡在 TDP/GPU 上限——这个面板里我改不了，去电脑上调」 |
 | 「装这个包」 | 对收件箱里最新的绝对路径执行 `install` |
 
 ---
