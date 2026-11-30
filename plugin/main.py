@@ -629,6 +629,7 @@ ACTION_CMDS = (
     ("steam-restart", "重启 Steam 会话让 vdf 生效"),
     ("jobs", "看最近的安装任务"),
     ("df", "看磁盘占用"),
+    ("system-info", "看系统版本/渠道/内核/运行时长；arg=check 会联网查渠道有没有新版"),
     ("clean-inbox", "清空已收取的收件"),
     ("net-status", "网络通道状态"),
     ("net-direct", "切到「其他」通道（装包联网异常时）"),

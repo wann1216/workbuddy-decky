@@ -192,15 +192,20 @@ inbox/inbox_handler.py  收件箱的一次性请求处理器（由 socat 每连�
   [刷新状态] [回滚上一版] [清理收件] [磁盘]
 ```
 
-后端只暴露 **5 条白名单指令**，面板不能执行任意 shell：
+后端只执行**白名单指令**，模型无法让面板跑任意 shell。清单只有一处定义
+（`plugin/main.py` 的 `ACTION_CMDS`），白名单由它推导，不会出现「提示里写了但执行不了」。
+
+常用的几条：
 
 | cmd | 作用 |
 |---|---|
-| `jobs` | 最近 10 个任务 |
-| `rollback <id>` | 回滚指定任务 |
+| `jobs` | 最近任务 |
 | `install <path>` | 按路径安装（自动识别后交给 install_cli） |
-| `clean-inbox` | 清理已收取的收件 |
+| `analyze <path>` | 看压缩包结构 |
 | `df` | 磁盘占用 |
+| `system-info [check]` | 系统版本 / 渠道 / 内核 / 运行时长；`check` 时联网查渠道有没有新版 |
+| `decky-status` / `decky-refresh` / `decky-repair` / `decky-rollback` | Decky 状态、刷新、修复、回滚 |
+| `steam-shortcut <名称\|exe>` | 写 Steam 快捷方式 |
 
 调用链：`index.js → callable → main.py → GET /i/<token>/exec?cmd=… → installer.exec_host()`
 
@@ -412,6 +417,8 @@ armada ALL=(root) NOPASSWD: /usr/bin/chown -R armada\:armada /var/home/armada/ho
 |---|---|
 | 「看一下 Decky 状态」 | 调 `decky-status` → 「loader 在跑，1337 API 可访问，8 个插件全部启用」 |
 | 「磁盘还剩多少」 | 调 `df` → 「还有约 201G，总 328G 已用 126G 占 39%」 |
+| 「现在系统什么版本」 | 调 `system-info` → 「Armada 20261129.96fc8fc，渠道 testing，内核 7.2.6」 |
+| 「有没有新版本」 | 调 `system-info check` → 联网比对渠道最新版，「已是最新」或「渠道最新为 xxx」 |
 | 「有哪些版本可以回滚」 | 调 `decky-versions` → 列出当前版本与可用备份 |
 | 「装这个包」 | 对收件箱里最新的绝对路径执行 `install` |
 

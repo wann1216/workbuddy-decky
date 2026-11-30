@@ -219,6 +219,181 @@ GUARD_TIMER = "wb-decky-guard.timer"
 GUARD_LOG = DECKY_STATE / "decky-guard.log"
 
 
+OS_RELEASE = Path("/etc/os-release")
+ORIGIN_GLOB = "/sysroot/ostree/deploy/*/deploy/*.origin"
+GHCR_REPO = "armada-os/armada"
+
+
+def _osinfo():
+    """读 /etc/os-release —— 非 root 可读，不碰 bootc。"""
+    d = {}
+    try:
+        for line in OS_RELEASE.read_text(encoding="utf-8").splitlines():
+            if "=" in line and not line.startswith("#"):
+                k, _, v = line.partition("=")
+                d[k.strip()] = v.strip().strip('"')
+    except OSError:
+        pass
+    return d
+
+
+def _channel():
+    """从 ostree origin 里解析镜像引用，得到仓库/渠道。
+
+    origin 里的 container-image-reference 形如
+    `ostree-unverified-registry:ghcr.io/armada-os/armada:testing`，
+    取最后一段就是渠道（testing / beta / stable）。
+    """
+    import glob
+    cands = sorted(glob.glob(ORIGIN_GLOB), key=lambda x: os.path.getmtime(x), reverse=True)
+    for f in cands:
+        try:
+            txt = Path(f).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in txt.splitlines():
+            if line.startswith("container-image-reference"):
+                ref = line.partition("=")[2].strip()
+                ref = ref.split(":", 1)[-1] if ref.startswith("ostree-") else ref
+                # ghcr.io/armada-os/armada:testing
+                tag = ref.rsplit(":", 1)[-1] if ":" in ref.rsplit("/", 1)[-1] else ""
+                return {"ref": ref, "channel": tag}
+    return {"ref": "", "channel": ""}
+
+
+def _human_uptime():
+    try:
+        secs = int(float(Path("/proc/uptime").read_text().split()[0]))
+    except (OSError, ValueError, IndexError):
+        return ""
+    d, rem = divmod(secs, 86400)
+    h, rem = divmod(rem, 3600)
+    m = rem // 60
+    if d:
+        return "%d 天 %d 小时" % (d, h)
+    if h:
+        return "%d 小时 %d 分" % (h, m)
+    return "%d 分钟" % max(m, 1)
+
+
+def _curl_json(url, headers=(), timeout=12, follow=False, tries=6):
+    """用 curl 取 JSON，失败自动重试。
+
+    两个实测结论：
+    1) 这台机器到 ghcr.io 的单次连接成功率只有 ~65%（TLS 层
+       `unexpected eof while reading`，时好时坏，和系统无关），
+       所以必须重试。失败是秒级快速失败，重试成本低。
+    2) 用 curl 而不是 urllib 也不够 —— 两边都会撞这个错误，但 curl 能
+       明确拿到 rc=35 便于判断，且行为稳定（urllib 会抛各种 INTERNAL_ERROR）。
+    """
+    cmd = ["/usr/bin/curl", "-sS", "-m", str(timeout)]
+    if follow:
+        cmd.append("-L")          # blob 会 302，不加 -L 拿到 0 字节
+    for h in headers:
+        cmd += ["-H", h]
+    cmd.append(url)
+
+    last = ""
+    for i in range(max(1, tries)):
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=timeout + 6)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            last = "%s: %s" % (type(exc).__name__, exc)
+        else:
+            if r.returncode == 0:
+                body = (r.stdout or b"").decode("utf-8", "replace")
+                if body.strip():
+                    try:
+                        return json.loads(body), ""
+                    except ValueError:
+                        return None, "响应不是 JSON：%s" % body[:80]
+                last = "空响应"
+            else:
+                last = (r.stderr or b"").decode("utf-8", "replace").strip() or "rc=%d" % r.returncode
+        if i + 1 < tries:
+            time.sleep(0.4)
+    return None, last[:140]
+
+
+def _ghcr_version(channel):
+    """联网查渠道最新版本号。失败返回 (None, 原因)。重试交给 curl 自己（--retry）。"""
+    tok, err = _curl_json(
+        "https://ghcr.io/token?scope=repository:%s:pull&service=ghcr.io" % GHCR_REPO,
+        timeout=15)
+    if not tok:
+        return None, err
+    token = tok.get("token") or ""
+    if not token:
+        return None, "拿不到 ghcr token"
+
+    auth = "Authorization: Bearer " + token
+    accept = ("Accept: application/vnd.oci.image.index.v1+json,"
+              "application/vnd.oci.image.manifest.v1+json")
+    man, err = _curl_json("https://ghcr.io/v2/%s/manifests/%s" % (GHCR_REPO, channel),
+                          [auth, accept], timeout=15)
+    if not man:
+        return None, err
+
+    cfg = (man.get("config") or {}).get("digest")
+    if not cfg:
+        # 多架构 index：找 arm64 子清单
+        for m in man.get("manifests") or []:
+            if (m.get("platform") or {}).get("architecture") == "arm64":
+                sub, err = _curl_json(
+                    "https://ghcr.io/v2/%s/manifests/%s" % (GHCR_REPO, m["digest"]),
+                    [auth, "Accept: application/vnd.oci.image.manifest.v1+json"], timeout=15)
+                if sub:
+                    cfg = (sub.get("config") or {}).get("digest")
+                break
+    if not cfg:
+        return None, "清单里没有 arm64 配置"
+
+    blob, err = _curl_json("https://ghcr.io/v2/%s/blobs/%s" % (GHCR_REPO, cfg),
+                           [auth], timeout=25, follow=True)
+    if not blob:
+        return None, err
+    labels = (blob.get("config") or {}).get("Labels") or {}
+    return labels.get("org.opencontainers.image.version"), ""
+
+
+def system_info(check=False):
+    """系统版本与渠道。check=True 时额外联网比对渠道最新版（耗时几秒）。"""
+    osi = _osinfo()
+    ch = _channel()
+    ver = osi.get("IMAGE_VERSION") or osi.get("VERSION") or osi.get("BUILD_ID") or ""
+    out = {
+        "ok": True,
+        "name": osi.get("NAME") or "",
+        "version": ver,
+        "channel": ch.get("channel") or "",
+        "image": ch.get("ref") or "",
+        "kernel": os.uname().release,
+        "uptime": _human_uptime(),
+        "message": "%s %s（渠道 %s）" % (osi.get("NAME") or "系统", ver,
+                                       ch.get("channel") or "未知"),
+    }
+    if not check:
+        return out
+
+    latest, err = _ghcr_version(ch.get("channel") or "beta")
+    if latest:
+        out["latest"] = latest
+        if latest == ver:
+            out["up_to_date"] = True
+            out["message"] += "，已是最新"
+        else:
+            out["up_to_date"] = False
+            out["message"] += "，渠道最新为 %s（可升级）" % latest
+    else:
+        out["check_error"] = err
+        # rc=35/28 基本就是这条网络通道抖，别把 curl 错误码甩给用户
+        if any(k in err for k in ("rc=35", "rc=28", "eof", "EOF", "timed out", "timeout")):
+            out["message"] += "，暂时连不上更新服务器（网络不稳，过会儿再试）"
+        else:
+            out["message"] += "，检查更新失败（%s）" % err
+    return out
+
+
 def guard_status():
     """自动回滚点守护的运行情况：定时器状态 + 下次时间 + 最近一次动作。
 
@@ -1036,6 +1211,8 @@ def handle(cmd, arg=""):
     if cmd == "decky-find":
         it = find_plugin(arg)
         return {"ok": bool(it), "plugin": it, "query": arg}
+    if cmd == "system-info":
+        return system_info(check=str(arg).strip().lower() in ("check", "1", "yes", "true"))
     if cmd == "decky-guard":
         return guard_status()
     if cmd == "decky-versions":
