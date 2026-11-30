@@ -154,9 +154,13 @@ textarea{display:block;width:100%;min-height:150px;padding:15px 16px;margin:0;
 textarea::placeholder{color:#a1a1a6}
 textarea:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(0,113,227,.13)}
 .actions{display:flex;gap:10px;margin-top:14px}
-.btn{flex:1 1 0;min-height:50px;padding:0 18px;border:0;border-radius:980px;
+.btn{flex:1 1 0;min-height:50px;padding:0 14px;border:0;border-radius:980px;
   font-family:inherit;font-size:17px;font-weight:500;line-height:1;cursor:pointer;
+  /* 窄屏下「发到收件箱」这种 5 个字会被挤成两行，统一不换行 */
+  white-space:nowrap;
   transition:background .16s ease,transform .12s ease,opacity .16s ease}
+/* 这两个是并排的次要按钮，字多，缩一号防止溢出 */
+.actions .btn{font-size:15.5px}
 .btn:active{transform:scale(.98)}
 .btn.ghost{background:var(--fill);color:var(--ink)}
 .btn.ghost:hover{background:#ebebef}
@@ -197,9 +201,11 @@ textarea:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(0
 /* ---- 直接对话 ---- */
 .chat.short{max-height:none;overflow:visible}
 .chat.short .bubble{max-width:88%}
-.talkbox{display:flex;gap:10px;margin-top:12px;align-items:stretch}
-.talkbox textarea{flex:1;min-height:56px;max-height:132px}
-.talkbox .btn{flex:0 0 78px;min-height:56px;align-self:flex-end}
+/* 「直接对话」是整宽主按钮：和上面那个输入框共用内容，
+   不再单独摆一个 textarea（手机上两个框容易搞错往哪写）。 */
+.btn.wide{width:100%;margin-top:10px}
+.btn[disabled]{opacity:.5;cursor:default}
+.hint{margin:9px 2px 0;font-size:13.5px;line-height:1.5;color:var(--muted)}
 /* ---- 掌机维护（折叠） ---- */
 details.maint{margin:14px 0 0;border:1px solid var(--hair);border-radius:18px;background:#fff;
   transition:border-color .2s ease}
@@ -238,8 +244,12 @@ details.maint[open]>summary .arrow{transform:rotate(90deg)}
     <textarea id="text" placeholder="想对掌机说什么？比如：把刚才的截图发我 / 帮我看看这个文件"></textarea>
     <div class="actions">
       <button id="pick" class="btn ghost" type="button">选择附件</button>
-      <button id="send" class="btn primary" type="button">发送</button>
+      <button id="send" class="btn ghost" type="button">发到收件箱</button>
     </div>
+    <!-- 直接对话：和上面共用同一个输入框，点它就立刻把上面的内容问出去，
+         不再单独摆一个输入框（那样手机上会有两个框，容易搞错往哪写）。 -->
+    <button id="talkBtn" class="btn primary wide" type="button">直接对话</button>
+    <p class="hint">回车直接发送对话；Shift+回车换行。带附件时请用「发到收件箱」。</p>
     <input id="file" type="file" multiple>
     <div id="files" class="files"></div>
     <div id="msg" class="msg"></div>
@@ -251,10 +261,7 @@ details.maint[open]>summary .arrow{transform:rotate(90deg)}
       <span class="count">不经过 Decky</span>
     </div>
     <div class="chat short" id="talk"></div>
-    <div class="talkbox">
-      <textarea id="askText" placeholder="问点什么…比如：看一下现在的插件版本 / 帮我刷新插件栏"></textarea>
-      <button id="askSend" class="btn primary" type="button">发送</button>
-    </div>
+    <p class="hint">在上面那个框里输入，回车即发送；这里只显示来往内容。</p>
   </section>
 
   <section class="card" id="chatCard" style="margin-top:14px">
@@ -500,13 +507,33 @@ function talkAdd(who, text){
 }
 
 async function askSend(){
-  const ta=document.querySelector('#askText'), btn=document.querySelector('#askSend');
+  // 和「发到收件箱」共用顶部那个输入框（页面上只有一个 textarea）
+  const ta=document.querySelector('#text'), btn=document.querySelector('#talkBtn');
   const text=(ta && ta.value || '').trim();
-  if(!text) return;
+  if(!text){
+    // 空内容不报错：把光标送回输入框，提示一句就行
+    if(ta){ ta.focus(); ta.scrollIntoView({block:'center',behavior:'smooth'}); }
+    const m=document.querySelector('#msg');
+    if(m){ m.className=''; m.textContent='在上面输入要问的内容'; }
+    return;
+  }
+  const hadFiles=(typeof picked!=='undefined' && picked && picked.length);
+  if(hadFiles){
+    // 附件走不了对话接口：这时回车等同于点「发到收件箱」，
+    // 让文字和附件一起落到收件箱，而不是弹个提示让用户再点一次。
+    const sb=document.querySelector('#send');
+    if(sb) sb.click();
+    return;
+  }
   talkAdd('me', text);
   ta.value='';
+  const m0=document.querySelector('#msg');
+  if(m0){ m0.className=''; m0.textContent=''; }
+  // 发完把视角带到对话区，否则手机上点完看不出有反应
+  const card=document.querySelector('#talkCard');
+  if(card) card.scrollIntoView({block:'nearest',behavior:'smooth'});
   const old=btn.textContent;
-  btn.disabled=true; btn.textContent='…';
+  btn.disabled=true; btn.textContent='思考中…';
   const b=talkAdd('ai','思考中…');
   try{
     const r=await fetch(CAPI,{method:'POST',headers:{'Content-Type':'application/json'},
@@ -523,12 +550,16 @@ async function askSend(){
   }
 }
 
-const _askBtn=document.querySelector('#askSend');
-if(_askBtn) _askBtn.onclick=()=>void askSend();
-const _askTa=document.querySelector('#askText');
-if(_askTa) _askTa.addEventListener('keydown', e=>{
-  // 手机上是「换行」，桌面 Ctrl/Cmd+Enter 才发送
-  if((e.ctrlKey||e.metaKey) && e.key==='Enter'){ e.preventDefault(); void askSend(); }
+const _talkBtn=document.querySelector('#talkBtn');
+if(_talkBtn) _talkBtn.onclick=()=>void askSend();
+
+// 回车直接发送（含手机软键盘的「发送/确定」键），Shift+回车才是换行。
+// 用 keyCode===229 判中文输入法的候选确认，避免选词时误发。
+const _ta=document.querySelector('#text');
+if(_ta) _ta.addEventListener('keydown', e=>{
+  if(e.key!=='Enter' || e.shiftKey || e.isComposing || e.keyCode===229) return;
+  e.preventDefault();
+  void askSend();
 });
 
 // ---------------- 掌机维护 ----------------
