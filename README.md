@@ -206,10 +206,27 @@ inbox/inbox_handler.py  收件箱的一次性请求处理器（由 socat 每连�
 | `system-info [check]` | 系统版本 / 渠道 / 内核 / 运行时长；`check` 时联网查渠道有没有新版 |
 | `logs [unit]` | 服务日志（**只读**）；留空=最近 1 小时错误总览，填 unit 名看详情 |
 | `power-status` | 功耗档位 / CPU 频率 / **GPU 频率与上限** / 温度 / 电量（**只读**，不能改） |
+| `auto-update` | 系统镜像自动更新状态（是否开启 / 下次检查 / 有无待重启的新版） |
 | `decky-status` / `decky-refresh` / `decky-repair` / `decky-rollback` | Decky 状态、刷新、修复、回滚 |
 | `steam-shortcut <名称\|exe>` | 写 Steam 快捷方式 |
 
 调用链：`index.js → callable → main.py → GET /i/<token>/exec?cmd=… → installer.exec_host()`
+
+### 三个「更新」不要混
+
+| 更新什么 | 谁负责 | 说明 |
+|---|---|---|
+| **整个系统镜像**（内核/驱动/系统服务） | `bootc-fetch-apply-updates.timer` → `bootc upgrade` | 开机 1h 后 + 每 8h 检查，随机延迟 2h |
+| **Decky 插件**（含本插件） | 插件内 `auto_update_sync()` / 面板开关 | 只覆盖代码，不动配置 |
+| 系统启动环境 | 包管理 | 与上面定时器无关 |
+
+系统镜像自动更新有两个要点：
+
+- **不会自动重启**。`bootc upgrade` 没有 `--reboot`，只是把新镜像装到另一个槽位排队，
+  下次重启才生效。所以它不会在你不知情时把系统换掉，代价是占几个 G 硬盘。
+- **会记一笔**。`bootc-fetch-apply-updates.service` 挂了 `ExecStartPost`（`inbox/bootc-notify.sh`），
+  每次跑完把「有无更新 / staged 版本」写进 `~/.local/share/workbuddy-decky/bootc-updates.log`，
+  并留 `bootc-staged-version` 标记，用 `auto-update` 命令就能查到。
 
 ### `logs` 能看哪些服务
 

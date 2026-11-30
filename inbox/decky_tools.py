@@ -587,6 +587,68 @@ def power_status():
     }
 
 
+BOOTC_TIMER = "bootc-fetch-apply-updates.timer"
+BOOTC_LOG = DECKY_STATE / "bootc-updates.log"
+BOOTC_STAGED = DECKY_STATE / "bootc-staged-version"
+
+
+def auto_update_status():
+    """系统镜像自动更新的状态。
+
+    注意区分三个「更新」：
+    - 这个只管**整个系统镜像**（bootc upgrade），不管 Decky 插件
+    - 定时器 enabled/active = 会每 8 小时检查并通过 bootc 拉新镜像**排队**
+    - `bootc upgrade` 没有 --reboot，所以**不会自己重启**，只是占硬盘等下次重启生效
+    """
+    rc, out = _run(["/usr/bin/systemctl", "show", BOOTC_TIMER,
+                    "-p", "UnitFileState", "-p", "ActiveState"], timeout=8)
+    enabled = active = ""
+    for line in out.splitlines():
+        k, _, v = line.partition("=")
+        if k == "UnitFileState":
+            enabled = v.strip()
+        elif k == "ActiveState":
+            active = v.strip()
+
+    nxt = ""
+    rc2, lt = _run(["/usr/bin/systemctl", "list-timers", BOOTC_TIMER, "--no-pager"], timeout=8)
+    for line in lt.splitlines():
+        if BOOTC_TIMER in line:
+            parts = line.split()
+            if len(parts) >= 3:
+                nxt = " ".join(parts[:3])
+            break
+
+    staged = _read_text(BOOTC_STAGED)
+    last = ""
+    try:
+        if BOOTC_LOG.is_file():
+            lines = BOOTC_LOG.read_text(encoding="utf-8", errors="replace").splitlines()
+            last = lines[-1] if lines else ""
+    except OSError:
+        pass
+
+    on = (enabled == "enabled" and active == "active")
+    bits = ["系统镜像自动更新：%s" % ("已开启" if on else "未开启")]
+    if enabled == "masked":
+        bits.append("（masked，被明确禁用）")
+    if nxt:
+        bits.append("下次检查 %s" % nxt)
+    if staged:
+        bits.append("已有新版本 %s 待重启生效" % staged)
+    return {
+        "ok": True,
+        "timer": BOOTC_TIMER,
+        "enabled": enabled,
+        "active": active,
+        "next": nxt,
+        "staged_version": staged,
+        "last_record": last,
+        "note": "只更新系统镜像；不会自动重启，需手动重启才生效",
+        "message": " · ".join(bits),
+    }
+
+
 def system_info(check=False):
     """系统版本与渠道。check=True 时额外联网比对渠道最新版（耗时几秒）。"""
     osi = _osinfo()
@@ -603,6 +665,10 @@ def system_info(check=False):
         "message": "%s %s（渠道 %s）" % (osi.get("NAME") or "系统", ver,
                                        ch.get("channel") or "未知"),
     }
+    try:
+        out["auto_update"] = auto_update_status()
+    except Exception:  # noqa: BLE001
+        pass
     if not check:
         return out
 
@@ -1446,6 +1512,8 @@ def handle(cmd, arg=""):
         return logs(arg)
     if cmd == "power-status":
         return power_status()
+    if cmd == "auto-update":
+        return auto_update_status()
     if cmd == "system-info":
         return system_info(check=str(arg).strip().lower() in ("check", "1", "yes", "true"))
     if cmd == "decky-guard":
