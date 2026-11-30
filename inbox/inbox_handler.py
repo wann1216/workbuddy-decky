@@ -247,10 +247,12 @@ details.maint[open]>summary .arrow{transform:rotate(90deg)}
     <div class="actions">
       <button id="pick" class="btn ghost" type="button">选择附件</button>
       <!-- 直接对话放上面一排：手机上手指够得着，回车也是发它 -->
-      <button id="talkBtn" class="btn primary" type="button">直接对话</button>
+      <button id="talkBtn" class="btn ghost" type="button">直接对话</button>
     </div>
     <!-- 发到收件箱退到下面整宽——带附件时才用它，属于次要路径 -->
     <button id="send" class="btn ghost wide" type="button">发到收件箱</button>
+    <!-- 三个按钮统一用 ghost（浅灰底 + 深色字），跟页面其它浅灰控件一致；
+         原来「直接对话」用 primary 蓝底，在浅色页面上过于跳，用户要求改掉。 -->
     <p class="hint">回车直接发送对话；Shift+回车换行。带附件时请用「发到收件箱」。</p>
     <input id="file" type="file" multiple>
     <div id="files" class="files"></div>
