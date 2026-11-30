@@ -331,6 +331,13 @@ def chat_sync(messages):
         payload_msgs.append({"role": "system", "content": capability_context()})
     except Exception:  # noqa: BLE001
         pass
+    # 下载 + 网盘快照：用户问「我下载了什么/网盘里有什么」时模型能直接答
+    try:
+        libctx = library_context()
+    except Exception:  # noqa: BLE001
+        libctx = ""
+    if libctx:
+        payload_msgs.append({"role": "system", "content": libctx})
     # 收件箱快照（有文件才有）：排在能力说明之后，越靠后模型越听
     try:
         ctx = inbox_context()
@@ -649,6 +656,139 @@ ACTION_CMDS = (
     ("net-direct", "切到「其他」通道（装包联网异常时）"),
     ("net-rule", "切回「对话」通道"),
 )
+
+
+
+# ───────── 本机下载 + 网盘内容（给模型"看得见"的上下文） ─────────
+OL_PORT = 5244
+OL_BIN = os.path.expanduser("~/.local/opt/openlist/openlist")
+OL_DATA = os.path.expanduser("~/.local/share/openlist")
+OL_USER, OL_PWD = "wann.", "a432108564"
+
+
+def _ol_token():
+    body = json.dumps({"username": OL_USER, "password": OL_PWD}).encode()
+    req = urllib.request.Request("http://127.0.0.1:%d/api/auth/login" % OL_PORT, data=body,
+                                 headers={"Content-Type": "application/json"})
+    with _OPENER.open(req, timeout=6) as r:
+        return json.loads(r.read().decode())["data"]["token"]
+
+
+def _ol_ready():
+    try:
+        with _OPENER.open("http://127.0.0.1:%d/" % OL_PORT, timeout=2):
+            return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ol_start():
+    """插件里也要能用：服务没起就拉起来（插件进程本来就是 root）。"""
+    if _ol_ready():
+        return True
+    if not os.path.exists(OL_BIN):
+        return False
+    try:
+        subprocess.Popen([OL_BIN, "--data", OL_DATA, "server"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception:  # noqa: BLE001
+        return False
+    for _ in range(40):
+        if _ol_ready():
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def _ol_list(path):
+    tok = _ol_token()
+    body = json.dumps({"path": path, "page": 1, "per_page": 0, "refresh": False}).encode()
+    req = urllib.request.Request("http://127.0.0.1:%d/api/fs/list" % OL_PORT, data=body,
+                                 headers={"Content-Type": "application/json",
+                                          "Authorization": tok})
+    with _OPENER.open(req, timeout=10) as r:
+        d = json.loads(r.read().decode())
+    if d.get("code") != 200:
+        raise RuntimeError(d.get("message") or "读取失败")
+    return (d.get("data") or {}).get("content") or []
+
+
+def _h(size):
+    v = float(size or 0)
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if v < 1024 or u == "TB":
+            return ("%.1f %s" % (v, u)) if v < 10 else ("%d %s" % (v, u))
+        v /= 1024
+    return "%d B" % size
+
+
+def library_sync(limit=12):
+    """本机下载目录 + 每个网盘存储的顶层条目。返回结构化数据，供模型和前端共用。"""
+    limit = max(1, min(int(limit or 12), 40))
+    out = {"ok": True, "downloads": [], "disks": [], "openlist": False}
+
+    dl = Path.home() / "Downloads"
+    try:
+        files = [f for f in dl.iterdir() if f.is_file()]
+        files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+        for f in files[:limit]:
+            st = f.stat()
+            out["downloads"].append({"name": f.name, "size": st.st_size,
+                                     "sizeText": _h(st.st_size), "t": int(st.st_mtime)})
+    except OSError:
+        pass
+
+    if not _ol_start():
+        return out
+    out["openlist"] = True
+    try:
+        for st in _ol_list("/"):
+            if not st.get("is_dir"):
+                continue
+            name = st.get("name") or ""
+            ent = {"name": name, "items": 0, "sample": [], "error": ""}
+            try:
+                kids = _ol_list("/" + name)
+                ent["items"] = len(kids)
+                ent["sample"] = [{"name": k.get("name"), "isDir": bool(k.get("is_dir")),
+                                  "size": k.get("size") or 0} for k in kids[:6]]
+            except Exception as exc:  # noqa: BLE001
+                ent["error"] = str(exc)[:80]
+            out["disks"].append(ent)
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = str(exc)[:120]
+    return out
+
+
+def library_context():
+    """把下载和网盘压缩成短文本塞进系统提示，模型才知道用户手上有哪些文件。"""
+    d = library_sync()
+    if not d.get("downloads") and not d.get("disks"):
+        return ""
+    lines = ["## 掌机上的文件（只读快照，供你回答问题时参考）"]
+    if d["downloads"]:
+        lines.append("")
+        lines.append("本机下载目录 ~/Downloads（最近 %d 个）：" % len(d["downloads"]))
+        for f in d["downloads"]:
+            lines.append("- %s（%s）" % (f["name"], f["sizeText"]))
+    else:
+        lines.append("")
+        lines.append("~/Downloads 目前是空的。")
+    if d.get("disks"):
+        lines.append("")
+        lines.append("网盘（OpenList）里的存储：")
+        for k in d["disks"]:
+            if k.get("error"):
+                lines.append("- %s：打不开（%s）" % (k["name"], k["error"]))
+                continue
+            names = "、".join(x["name"] + ("/" if x["isDir"] else "") for x in k.get("sample") or [])
+            lines.append("- %s：共 %d 项%s" % (k["name"], k["items"],
+                                            ("，如 " + names) if names else ""))
+    lines.append("")
+    lines.append("用户问「我下载了什么 / 网盘里有什么」时，直接按上面内容回答，不要编造；"
+                 "上面没有的就说看不到。")
+    return "\n".join(lines)
 
 
 def capability_context():
@@ -1241,6 +1381,13 @@ class Plugin:
             return await asyncio.to_thread(remove_provider_sync, pid)
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}
+
+    async def library(self, limit=12):
+        """本机下载 + 网盘内容（给面板列表用，和模型看到的是同一份数据）。"""
+        try:
+            return library_sync(limit)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "downloads": [], "disks": []}
 
     async def inbox_recent(self, limit=5):
         """最近收到的文件（只列文件本身，按时间倒序）。"""
