@@ -204,6 +204,8 @@ textarea:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(0
 /* 「直接对话」是整宽主按钮：和上面那个输入框共用内容，
    不再单独摆一个 textarea（手机上两个框容易搞错往哪写）。 */
 .btn.wide{width:100%;margin-top:10px}
+/* 整宽次要按钮（发到收件箱）放最后，字要能被看清，别用太淡的灰 */
+.btn.ghost.wide{background:var(--fill)}
 .btn[disabled]{opacity:.5;cursor:default}
 .hint{margin:9px 2px 0;font-size:13.5px;line-height:1.5;color:var(--muted)}
 /* ---- 掌机维护（折叠） ---- */
@@ -244,11 +246,11 @@ details.maint[open]>summary .arrow{transform:rotate(90deg)}
     <textarea id="text" placeholder="想对掌机说什么？比如：把刚才的截图发我 / 帮我看看这个文件"></textarea>
     <div class="actions">
       <button id="pick" class="btn ghost" type="button">选择附件</button>
-      <button id="send" class="btn ghost" type="button">发到收件箱</button>
+      <!-- 直接对话放上面一排：手机上手指够得着，回车也是发它 -->
+      <button id="talkBtn" class="btn primary" type="button">直接对话</button>
     </div>
-    <!-- 直接对话：和上面共用同一个输入框，点它就立刻把上面的内容问出去，
-         不再单独摆一个输入框（那样手机上会有两个框，容易搞错往哪写）。 -->
-    <button id="talkBtn" class="btn primary wide" type="button">直接对话</button>
+    <!-- 发到收件箱退到下面整宽——带附件时才用它，属于次要路径 -->
+    <button id="send" class="btn ghost wide" type="button">发到收件箱</button>
     <p class="hint">回车直接发送对话；Shift+回车换行。带附件时请用「发到收件箱」。</p>
     <input id="file" type="file" multiple>
     <div id="files" class="files"></div>
