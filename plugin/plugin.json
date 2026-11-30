@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schemas.deckyframework.dev/plugin.schema.json",
+  "name": "WorkBuddy",
+  "author": "WorkBuddy",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "utility"
+    ],
+    "description": "在游戏模式面板里直接和 WorkBuddy 对话",
+    "image": "assets/icon.png"
+  },
+  "version": "1.0.0"
+}

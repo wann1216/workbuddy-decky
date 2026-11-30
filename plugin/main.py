@@ -1,0 +1,1181 @@
+import asyncio
+import base64
+import json
+import logging
+import os
+import re
+import subprocess
+import ssl
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+logger = logging.getLogger("workbuddy-decky")
+logger.setLevel(logging.WARNING)
+
+CALL_TIMEOUT = 40
+HTTP_TIMEOUT = 30
+
+# 掌机上的 Decky 是 PyInstaller 打包的，内嵌 Python 没有系统 CA 证书链，
+# 所有 https 请求都会卡在证书校验（CERTIFICATE_VERIFY_FAILED / UNEXPECTED_EOF）。
+# 这里统一用「不校验证书」的上下文，并且准备一份绕过代理的备用 opener。
+_SSL_CTX = ssl._create_unverified_context()
+_OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_SSL_CTX))
+_OPENER_NO_PROXY = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    urllib.request.HTTPSHandler(context=_SSL_CTX),
+)
+
+
+def _open(req):
+    """发请求：不校验证书；直连失败（比如系统代理是坏的）再绕过代理试一次。"""
+    try:
+        return _OPENER.open(req, timeout=HTTP_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        # 服务器已经回了响应，说明 TLS 是通的
+        logger.warning("workbuddy http error %s for %s", exc.code, req.full_url)
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("workbuddy request failed (%s) %s -> retry without proxy",
+                       type(exc).__name__, exc, exc_info=True)
+        return _OPENER_NO_PROXY.open(req, timeout=HTTP_TIMEOUT)
+
+
+def _net_selftest():
+    """启动时探一次网络，把 Decky 内嵌解释器的 TLS 情况写进日志（排障用）。"""
+    import threading
+
+    def run():
+        try:
+            paths = ssl.get_default_verify_paths()
+            logger.warning("workbuddy ssl: %s | openssl=%s | cafile=%s exists=%s",
+                           ssl.OPENSSL_VERSION, ssl.OPENSSL_VERSION_INFO,
+                           paths.cafile, bool(paths.cafile and Path(paths.cafile).exists()))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("workbuddy ssl info failed: %r", exc)
+        for url in ("https://api.deepseek.com/v1/models", "https://www.baidu.com/"):
+            try:
+                with _OPENER.open(url, timeout=12) as r:
+                    logger.warning("workbuddy selftest OK %s -> %s", url, getattr(r, "status", "?"))
+            except urllib.error.HTTPError as exc:
+                logger.warning("workbuddy selftest OK(tls) %s -> HTTP %s", url, exc.code)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("workbuddy selftest FAIL %s -> %s: %s",
+                               url, type(exc).__name__, exc)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+_net_selftest()
+
+def _decky_snapshot():
+    """插件每次被 Decky 加载时，顺手给当前 loader 存一份回滚点。
+
+    Decky 自己升级**不一定**留备份，一旦新版本把插件栏弄挂，就没有「回到上一版」的路。
+    所以每次加载都存一份（同大小已存在就跳过，很快）。只读 services 目录，不重启任何东西。
+    """
+    try:
+        svc = Path.home() / "homebrew" / "services"
+        cur = (svc / ".loader.version").read_text(encoding="utf-8").strip()
+        if not cur:
+            return
+        if not cur.startswith("v"):
+            cur = "v" + cur
+        src = svc / "PluginLoader"
+        dst = svc / ("PluginLoader.%s.bak" % cur)
+        if src.is_file() and not (dst.is_file() and dst.stat().st_size == src.stat().st_size):
+            shutil.copy2(src, dst)
+            logger.warning("workbuddy decky snapshot: %s -> %s", src.name, dst.name)
+        hist_p = Path.home() / ".local" / "share" / "workbuddy-decky" / "decky-history.json"
+        try:
+            hist = json.loads(hist_p.read_text(encoding="utf-8"))
+            if not isinstance(hist, list):
+                hist = []
+        except (OSError, ValueError):
+            hist = []
+        if not hist or hist[-1].get("version") != cur:
+            hist.append({"version": cur, "t": int(time.time()), "note": "plugin-load"})
+            hist_p.parent.mkdir(parents=True, exist_ok=True)
+            hist_p.write_text(json.dumps(hist[-40:], ensure_ascii=False, indent=1),
+                              encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+# 设置目录按相对路径推导到 <homebrew>/settings/workbuddy/，不依赖 HOME。
+HOME = Path.home()
+PLUGIN_DIR = Path(__file__).resolve().parent
+SETTINGS_PATH = PLUGIN_DIR.parent.parent / "settings" / "workbuddy" / "settings.json"
+
+_decky_snapshot()
+
+DEFAULT_SYSTEM = (
+    "你现在运行在掌机游戏模式的侧边面板里，屏幕很小。"
+    "回答要短：先给结论，最多 3 到 6 行，不要大段表格和列表。"
+    "不要输出 ANSI 颜色码或需要交互的提示。"
+)
+
+# 内置提供方：只在「配置文件里还没有 providers」时用来播种。
+# 之后再要加新 API，直接往 settings.json 的 providers 里加一条即可，
+# 面板上的下拉框会自动带出来（不需要改代码）。
+# 仓库里**不预置任何模型/供应商**：谁用什么服务是他自己的事，不该写死在公开代码里。
+# 新装的插件 providers 是空的，用户自己在面板「API 管理」里加一次，
+# 之后写在 ~/homebrew/settings/workbuddy/settings.json —— 更新插件永不覆盖。
+DEFAULT_PROVIDERS = {}
+
+# 旧版扁平字段（base_url/api_key/model）迁移时的兜底占位，只在用户什么都没填时用
+PRESET_BASE = "https://ark.cn-beijing.volces.com/api/v3"
+PRESET_MODEL = "doubao-seed-2-1-lite-260915"
+
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "0.0.0.0", "[::1]")
+
+
+def is_local_url(url):
+    u = str(url or "")
+    return any(h in u for h in LOCAL_HOSTS)
+
+# 本机取 key 的位置（按顺序第一个非空就用）：环境变量 → 本地文件。
+# 这样"不想在面板里粘贴 key"的人可以把 key 写进文件，插件每次自己读，
+# key 永远不会进仓库、也不会进日志。
+LOCAL_KEY_ENVS = ("WORKBUDDY_API_KEY", "ARK_API_KEY", "DOUBAO_API_KEY", "OPENAI_API_KEY")
+LOCAL_KEY_FILES = (
+    HOME / ".config" / "workbuddy-decky" / "api-key",
+    HOME / ".config" / "workbuddy-decky" / "ark.key",
+)
+
+
+def local_api_key():
+    """从本机环境变量或本地 key 文件读 key（读不到就返回空串）。"""
+    for name in LOCAL_KEY_ENVS:
+        try:
+            v = (os.environ.get(name) or "").strip()
+        except Exception:  # noqa: BLE001
+            v = ""
+        if v:
+            return v
+    for f in LOCAL_KEY_FILES:
+        try:
+            if f.is_file():
+                for line in f.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line and not line.startswith("#"):
+                        return line
+        except OSError:
+            continue
+    return ""
+
+
+def _clean_providers(raw):
+    """把配置里的 providers 洗成 {id: {name, base_url, model, api_key}}。"""
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for pid, item in raw.items():
+        if not isinstance(item, dict):
+            continue
+        try:
+            key = str(pid).strip()
+        except Exception:  # noqa: BLE001
+            continue
+        if not key:
+            continue
+        out[key] = {
+            "name": str(item.get("name") or key)[:40],
+            "base_url": str(item.get("base_url") or "").strip(),
+            "api_key": str(item.get("api_key") or "").strip(),
+            "model": str(item.get("model") or "").strip(),
+        }
+    return out
+
+
+def load_settings():
+    try:
+        saved = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        if not isinstance(saved, dict):
+            saved = {}
+    except (OSError, ValueError):
+        saved = {}
+
+    # 只认用户自己配的；**绝不往 providers 里塞任何预置项**
+    providers = _clean_providers(saved.get("providers"))
+
+    if not providers:
+        # 兼容更早的扁平字段（base_url/api_key/model），原样搬成一个提供方
+        if saved.get("base_url") or saved.get("api_key") or saved.get("model"):
+            providers = {
+                "custom": {
+                    "name": "我的服务",
+                    "base_url": str(saved.get("base_url") or PRESET_BASE),
+                    "api_key": str(saved.get("api_key") or ""),
+                    "model": str(saved.get("model") or PRESET_MODEL),
+                }
+            }
+        # 什么都没有就保持空 —— 面板会引导用户自己加，不预置任何东西
+
+    # 本机有 key（环境变量 / key 文件）就自动补给"方舟系"的空位，
+    # 省得用户在面板里粘；已有 key 的以用户填的为准，绝不覆盖。
+    _lk = local_api_key()
+    if _lk:
+        for pid, item in providers.items():
+            if item.get("api_key"):
+                continue
+            if "volces.com" in (item.get("base_url") or ""):
+                item["api_key"] = _lk
+
+    active = str(saved.get("active") or "").strip()
+    if active not in providers:
+        # 一个都没有就留空（面板据此显示引导）；否则选第一个
+        active = next(iter(providers), "")
+
+    system = saved.get("system")
+    return {
+        "providers": providers,
+        "active": active,
+        "system": system if isinstance(system, str) and system.strip() else DEFAULT_SYSTEM,
+        "auto_update": bool(saved.get("auto_update")),
+    }
+
+
+def save_settings(data):
+    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS_PATH.with_suffix(".tmp")
+    payload = {
+        "active": data.get("active", ""),
+        "providers": data.get("providers", {}),
+        "system": data.get("system", DEFAULT_SYSTEM),
+        "auto_update": bool(data.get("auto_update")),
+    }
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        tmp.chmod(0o600)  # 里面有 key，别让同机其它用户读到
+    except OSError:
+        pass
+    tmp.replace(SETTINGS_PATH)
+
+
+def _provider_view(st):
+    """给前端用的提供方列表（不返回 key 原文，只给尾 4 位）。"""
+    items = []
+    for pid, p in st["providers"].items():
+        key = (p.get("api_key") or "").strip()
+        items.append(
+            {
+                "id": pid,
+                "name": p.get("name") or pid,
+                "model": p.get("model") or "",
+                "base_url": p.get("base_url") or "",
+                "configured": bool(key) or is_local_url(p.get("base_url")),
+                "key_tail": key[-4:] if key else "",
+            }
+        )
+    return items
+
+
+def _status_of(st):
+    pid = st["active"]
+    p = st["providers"].get(pid, {})
+    key = (p.get("api_key") or "").strip()
+    return {
+        "configured": bool(key),
+        "key_tail": key[-4:] if key else "",
+        "model": p.get("model", ""),
+        "base_url": p.get("base_url", ""),
+        "provider_id": pid,
+        "provider_name": p.get("name") or pid,
+        "providers": _provider_view(st),
+        "active": pid,
+    }
+
+
+def chat_sync(messages):
+    st = load_settings()
+    pid = st["active"]
+    prov = st["providers"].get(pid) or {}
+    if not st["providers"]:
+        return {"ok": False,
+                "error": ("还没添加任何 API 服务。\n"
+                          "插件本身不带模型，需要你在面板「API 管理」里点「＋ 添加 API」加一个：\n"
+                          "· 名称：随便写（例如 豆包）\n"
+                          "· 接口地址：https://ark.cn-beijing.volces.com/api/v3\n"
+                          "· 模型：doubao-seed-2-1-lite-260915\n"
+                          "· API Key：在火山方舟控制台创建（新账号有免费额度）\n"
+                          "加一次就够了，存在掌机本地，更新插件不会丢。")}
+    key = (prov.get("api_key") or "").strip()
+    _base = prov.get("base_url") or ""
+    if not key and not is_local_url(_base):
+        return {"ok": False,
+                "error": ("还没配 API Key（当前：%s）。两种办法：\n"
+                          "① 面板「API 管理」里粘贴一次，存在掌机本地；\n"
+                          "② 把 key 写进掌机 ~/.config/workbuddy-decky/api-key（一行，权限 600），"
+                          "或设环境变量 WORKBUDDY_API_KEY，插件自己读。\n"
+                          "key 不会进 GitHub，也不会出现在日志里。"
+                          % (prov.get("name") or pid))}
+
+    # 前端传来的 messages 只含 role/content；补上系统提示词。
+    payload_msgs = [{"role": "system", "content": st.get("system", DEFAULT_SYSTEM)}]
+    # 能力说明（动作协议）**永远**注入 —— 不依赖收件箱是否为空，
+    # 否则没收到过文件时模型压根不知道能操作掌机。
+    try:
+        payload_msgs.append({"role": "system", "content": capability_context()})
+    except Exception:  # noqa: BLE001
+        pass
+    # 收件箱快照（有文件才有）：排在能力说明之后，越靠后模型越听
+    try:
+        ctx = inbox_context()
+    except Exception:  # noqa: BLE001
+        ctx = ""
+    if ctx:
+        payload_msgs.append({"role": "system", "content": ctx})
+    for m in messages or []:
+        role = m.get("role")
+        content = m.get("content")
+        if role in ("user", "assistant") and isinstance(content, str) and content:
+            payload_msgs.append({"role": role, "content": content})
+
+    if len(payload_msgs) < 2:
+        return {"ok": False, "error": "没有可发送的内容"}
+
+    url = (prov.get("base_url") or "").rstrip("/") + "/chat/completions"
+
+    payload = {
+        "model": prov.get("model", ""),
+        "messages": payload_msgs,
+        "stream": False,
+        "temperature": 0.7,
+    }
+    # 豆包默认开深度思考，面板只回几行字，开着会慢到超时 → 显式关掉。
+    # 别的供应商认不得这个字段，所以只在方舟域名下加。
+    if "volces.com" in url:
+        payload["thinking"] = {"type": "disabled"}
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers=dict({"Content-Type": "application/json"},
+                     **({"Authorization": "Bearer " + key} if key else {})),
+        method="POST",
+    )
+    try:
+        with _open(req) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", "replace")[:200]
+        except Exception:  # noqa: BLE001
+            pass
+        # 本地服务的"没起来"有时被代理包成 502/503/504，这种也给具体指引
+        if is_local_url(url) and (exc.code in (502, 503, 504)
+                                  or "refused" in detail.lower()):
+            return {"ok": False,
+                    "error": ("连不上本地模型服务（%s）。\n"
+                              "掌机还没装 Ollama，或者服务没启动。装法见 README「本地模型」一节：\n"
+                              "  1) 下载 ollama 解到 ~/.local/opt/ollama\n"
+                              "  2) ollama serve（可做成 systemd --user 服务）\n"
+                              "  3) ollama pull qwen3:1.7b\n"
+                              "装好之后这一项就能免 key 直接用。" % (prov.get("base_url") or ""))}
+        return {"ok": False, "error": f"{prov.get('name') or pid} 接口返回 {exc.code}: {detail}"}
+    except Exception as exc:  # noqa: BLE001
+        if is_local_url(url):
+            return {"ok": False,
+                    "error": ("连不上本地模型服务（%s）。\n"
+                              "掌机还没装 Ollama，或者服务没启动。装法见 README 的「本地模型」一节：\n"
+                              "  1) 下载 ollama 解到 ~/.local/opt/ollama\n"
+                              "  2) ollama serve（可做成 systemd --user 服务）\n"
+                              "  3) ollama pull qwen3:1.7b\n"
+                              "装好之后这一项就能免 key 直接用。" % (prov.get("base_url") or ""))}
+        return {"ok": False, "error": f"请求失败（{type(exc).__name__}）: {exc}"}
+
+    try:
+        msg = data["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError):
+        return {"ok": False, "error": "返回格式异常: " + json.dumps(data, ensure_ascii=False)[:200]}
+
+    content = msg.get("content")
+    if not isinstance(content, str) or not content.strip():
+        # 推理型模型（如 deepseek-flash）把思考过程放在 reasoning_content，
+        # max_tokens 太小时 content 会是空的——这里给出明确提示而不是"空内容"。
+        reasoning = msg.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning.strip():
+            return {"ok": False, "error": "模型只返回了思考过程（token 不够），换个说法再问一次"}
+        return {"ok": False, "error": "模型返回了空内容"}
+    return {"ok": True, "content": content, "provider": prov.get("name") or pid}
+
+
+def _slug(name):
+    """把提供方名字变成稳定的 id（中文名走哈希兜底）。"""
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if base:
+        return base[:24]
+    n = 0
+    for ch in name:
+        n = (n * 131 + ord(ch)) & 0xFFFFFFFF
+    return "api-%08x" % n
+
+
+def add_provider_sync(name, base_url, model, api_key):
+    name = str(name or "").strip()
+    base_url = str(base_url or "").strip().rstrip("/")
+    model = str(model or "").strip()
+    api_key = str(api_key or "").strip()
+    if not name or not base_url or not model:
+        return {"ok": False, "error": "名称、接口地址、模型都要填"}
+    if not (base_url.startswith("http://") or base_url.startswith("https://")):
+        return {"ok": False, "error": "接口地址要以 http:// 或 https:// 开头"}
+
+    st = load_settings()
+    pid = _slug(name)
+    if pid in st["providers"]:
+        pid = pid + "-" + str(len(st["providers"]) + 1)
+    st["providers"][pid] = {"name": name[:40], "base_url": base_url, "model": model, "api_key": api_key}
+    save_settings(st)
+    return {"ok": True, "id": pid, "status": _status_of(st)}
+
+
+def set_active_sync(pid):
+    st = load_settings()
+    pid = str(pid or "").strip()
+    if pid not in st["providers"]:
+        return {"ok": False, "error": "没有这个 API：" + pid}
+    st["active"] = pid
+    save_settings(st)
+    return {"ok": True, "status": _status_of(st)}
+
+
+def remove_provider_sync(pid):
+    st = load_settings()
+    pid = str(pid or "").strip()
+    if pid not in st["providers"]:
+        return {"ok": False, "error": "没有这个 API：" + pid}
+    if len(st["providers"]) <= 1:
+        return {"ok": False, "error": "至少保留一个 API"}
+    del st["providers"][pid]
+    if st["active"] == pid:
+        st["active"] = next(iter(st["providers"]))
+    save_settings(st)
+    return {"ok": True, "status": _status_of(st)}
+
+
+def status_sync():
+    try:
+        return _status_of(load_settings())
+    except Exception as exc:  # noqa: BLE001
+        return {"configured": False, "error": str(exc), "providers": []}
+
+
+
+# ---------------------------------------------------------------- 手机收件箱
+INBOX_HEALTH = "http://127.0.0.1:8790/healthz"
+INBOX_QR = "http://127.0.0.1:8790/qr.png"
+
+
+def _inbox_fetch(url, timeout=6):
+    with _OPENER.open(url, timeout=timeout) as r:
+        return r.read()
+
+
+def _inbox_base():
+    """收件箱服务的手机页面地址（服务没起来就抛异常）。"""
+    info = json.loads(_inbox_fetch(INBOX_HEALTH).decode("utf-8"))
+    url = info.get("url") or ""
+    if not url:
+        raise RuntimeError("收件箱地址为空")
+    return info, url
+
+
+def inbox_info_sync():
+    try:
+        info, url = _inbox_base()
+        qr = base64.b64encode(_inbox_fetch(INBOX_QR)).decode()
+        return {"ok": True, "url": url, "port": info.get("port"),
+                "qr": "data:image/png;base64," + qr}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": "收件箱服务未运行：%s" % exc}
+
+
+def inbox_poll_sync():
+    try:
+        _info, url = _inbox_base()
+        data = json.loads(_inbox_fetch(url + "items").decode("utf-8"))
+        return {"ok": True, "items": data.get("items") or []}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:160], "items": []}
+
+
+def inbox_ack_sync(item_id):
+    try:
+        _info, url = _inbox_base()
+        _inbox_fetch(url + "ack?id=" + urllib.parse.quote(str(item_id or "")))
+        return {"ok": True}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)[:160]}
+
+
+def _host_call(cmd, arg=""):
+    """调用收件箱服务里的主机指令（白名单在 installer.exec_host）"""
+    try:
+        _info, base = _inbox_base()
+        q = urllib.parse.urlencode({"cmd": cmd, "arg": arg})
+        raw = _inbox_fetch(base + "exec?" + q, timeout=30)
+        return json.loads(raw.decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
+def host_jobs_sync():
+    return _host_call("jobs")
+
+
+def host_rollback_sync(job_id):
+    return _host_call("rollback", str(job_id or ""))
+
+
+def host_exec_sync(cmd, arg=""):
+    return _host_call(cmd, str(arg or ""))
+
+
+# ---------------------------------------------------------------- 收件箱上下文
+# 掌机收到的文件都落在 ~/WorkBuddy-inbox/<时间戳>/，这里把它变成模型的「眼前文件」，
+# 让「这个文件/刚才那个/附件」这类指代有确定落点，而不是让模型反问用户。
+INBOX_ROOT = Path.home() / "WorkBuddy-inbox"
+INBOX_LIMIT = 8
+
+
+def _size_h(n):
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return ("%d%s" % (n, unit)) if unit == "B" else ("%.1f%s" % (n, unit))
+        n /= 1024.0
+    return "%dB" % n
+
+
+def recent_inbox_items(limit=INBOX_LIMIT):
+    """最近收到的几条（按目录修改时间倒序），带附件绝对路径。"""
+    out = []
+    if not INBOX_ROOT.is_dir():
+        return out
+    try:
+        dirs = [d for d in INBOX_ROOT.iterdir() if d.is_dir()]
+    except OSError:
+        return out
+    # 目录有两种命名：时间戳（20261130-091500）和流式上传的随机 id（umx2jzrhdgi5l），
+    # 后者名字里没有时间，只能认 mtime —— 所以统一按 mtime 倒序，名字只做同秒级 tie-break。
+    def _order(d):
+        try:
+            return (d.stat().st_mtime, d.name)
+        except OSError:
+            return (0, d.name)
+
+    dirs.sort(key=_order, reverse=True)
+    for d in dirs[:max(1, int(limit))]:
+        try:
+            mtime = d.stat().st_mtime
+        except OSError:
+            continue
+        meta = {}
+        try:
+            meta = json.loads((d / "item.json").read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            meta = {}
+        files = []
+        try:
+            entries = sorted(d.iterdir())
+        except OSError:
+            entries = []
+        for f in entries:
+            if f.name in ("item.json", "message.txt") or not f.is_file():
+                continue
+            try:
+                sz = f.stat().st_size
+            except OSError:
+                continue
+            files.append({"name": f.name, "path": str(f), "size": sz, "size_h": _size_h(sz)})
+        text = str(meta.get("text") or "").strip()
+        if not text:
+            try:
+                text = (d / "message.txt").read_text(encoding="utf-8").strip()
+            except OSError:
+                text = ""
+        out.append({
+            "id": d.name,
+            "dir": str(d),
+            "time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(mtime)),
+            "ts": mtime,
+            "text": text[:300],
+            "files": files,
+            "acked": bool(meta.get("acked")),
+        })
+    return out
+
+
+# 能用动作协议执行的全部指令（必须与 installer.HOST_CMDS 保持一致）
+ACTION_CMDS = (
+    ("decky-status", "看 Decky 状态（loader/1337 API/Steam/插件清单）"),
+    ("decky-refresh", "刷新插件栏；arg 填 steam 会连 Steam 会话一起重启"),
+    ("decky-repair", "修复 Decky：补文件/修属主/重启，无效会自动回滚"),
+    ("decky-rollback", "回滚 Decky；arg 留空=上一个版本，或写 v3.3.1"),
+    ("decky-versions", "列出可回滚的 Decky 版本"),
+    ("decky-backup", "给当前 Decky 存一个回滚点"),
+    ("decky-find", "查某个 Decky 插件装了没；arg=插件名"),
+    ("decky-plugin-fix", "把插件从禁用/不兼容里捞回来；arg=插件名"),
+    ("install", "安装收件箱里的包；arg=绝对路径"),
+    ("analyze", "分析压缩包结构；arg=绝对路径"),
+    ("uninstall", "卸载 Decky 插件；arg=插件名"),
+    ("steam-shortcut", "写 Steam 快捷方式；arg=名称|exe[|启动参数]"),
+    ("steam-pending", "补写排队中的 Steam 快捷方式"),
+    ("steam-restart", "重启 Steam 会话让 vdf 生效"),
+    ("jobs", "看最近的安装任务"),
+    ("df", "看磁盘占用"),
+    ("clean-inbox", "清空已收取的收件"),
+    ("net-status", "网络通道状态"),
+    ("net-direct", "切到「其他」通道（装包联网异常时）"),
+    ("net-rule", "切回「对话」通道"),
+)
+
+
+def capability_context():
+    """告诉模型「你能让掌机真的动手」——**永远注入**。
+
+    原来这段只写在 inbox_context 里，而那里收件箱为空会直接 return ""，
+    结果没收过文件时模型完全不知道有动作协议，就变成「只会说不会做」。
+    """
+    lines = [
+        "## 你可以让掌机真的执行操作（重要）",
+        "",
+        "你运行在掌机本地，可以真的动手，不只是聊天。需要操作时**必须**输出动作标记，"
+        "由后端执行后把结果回给你，你再总结。",
+        "",
+        "格式：单独一行，**必须**是合法 JSON：",
+        '<<ACTION {"cmd":"命令","arg":"参数"}>>',
+        "",
+        "规则：",
+        "1. 用户让你做某事（刷新插件栏 / 看 Decky 状态 / 装包 / 装插件 / 装游戏 / 查磁盘）时，"
+        "**先输出 <<ACTION>>，不要只说「我帮你弄」**。一次最多 3 条。",
+        "2. 输出动作标记后不要再猜结果，等后端把执行结果给你再总结。",
+        "3. 纯知识问答、解释概念、闲聊时**不要**输出动作标记。",
+        "4. arg 用绝对路径；不需要参数就填空字符串。",
+        "5. 动作失败时如实说失败原因，不要编造成果。",
+        "",
+        "可用命令：",
+    ]
+    for cmd, desc in ACTION_CMDS:
+        lines.append("- %s：%s" % (cmd, desc))
+    return "\n".join(lines)
+
+
+def inbox_context():
+    """拼成给模型看的「最近文件」清单 + 取文件规则。收件箱为空返回空串。"""
+    items = recent_inbox_items()
+    if not items:
+        return ""
+    lines = ["## 掌机收件箱：最近收到的文件（按时间从新到旧）", ""]
+    for i, it in enumerate(items, 1):
+        lines.append("%d. %s  id=%s%s" % (i, it["time"], it["id"],
+                                          "（已读）" if it["acked"] else ""))
+        if it["text"]:
+            lines.append("   用户留言：%s" % it["text"].replace("\n", " ")[:200])
+        if it["files"]:
+            for f in it["files"]:
+                lines.append("   - %s  (%s)" % (f["path"], f["size_h"]))
+        else:
+            lines.append("   - （只有文字，没有附件）")
+    lines += [
+        "",
+        "## 硬性规则（必须遵守，优先级高于其它回答习惯）",
+        "1. 用户说「这个文件 / 刚才那个 / 我发的 / 附件 / 这个包 / 这个 zip / 截图 / 视频 / 安装包」"
+        "这类**没有给出明确路径**的指代时，默认就是上面第 1 条（最新一条）里的文件，"
+        "直接按它回答或执行，**不要反问「是哪个文件」**。",
+        "2. 用户指明了类型（截图/图片/视频/压缩包/apk/deb/插件包）时，"
+        "在该类型的条目里取**最新的那一个**。",
+        "3. 用户给了序号（第 2 个）或文件名时，按序号/名字匹配。",
+        "4. 引用文件必须原样使用上面的**绝对路径**，不要改写、不要猜、不要把 ~ 展开成别的目录。",
+        "5. 只有收件箱完全为空时，才可以向用户要文件。",
+        "6. 用户说「装这个 / 装一下」时，直接对上面第 1 条里的绝对路径执行 install，"
+        "不要再问一遍路径。",
+    ]
+    return "\n".join(lines)
+
+
+ACTION_RE = re.compile(r"<<ACTION\s*(\{.*?\})\s*>>", re.S)
+# 从 ACTION_CMDS 推导，避免「说明里写了但白名单没有」这类不同步
+ALLOWED_ACTIONS = {c for c, _d in ACTION_CMDS} | {"rollback"}
+
+
+def extract_actions(text):
+    """从模型回复里摘出 <<ACTION {...}>>，返回 (去掉标记的正文, 动作列表)。"""
+    acts = []
+
+    def _grab(m):
+        try:
+            obj = json.loads(m.group(1))
+        except Exception:  # noqa: BLE001
+            return ""
+        cmd = str(obj.get("cmd") or "").strip()
+        if cmd in ALLOWED_ACTIONS:
+            acts.append({"cmd": cmd, "arg": str(obj.get("arg") or "")})
+        return ""
+
+    return ACTION_RE.sub(_grab, text or "").strip(), acts[:3]
+
+
+CHAT_LOG = Path.home() / ".local/share/workbuddy-decky/chat.jsonl"
+CHAT_KEEP = 500
+CHAT_SHOW = 200
+
+
+def _chat_trim():
+    """超过 CHAT_KEEP 条时裁剪，只保留最近 CHAT_SHOW 条。"""
+    try:
+        if not CHAT_LOG.exists():
+            return
+        lines = CHAT_LOG.read_text(encoding="utf-8").splitlines()
+        if len(lines) <= CHAT_KEEP:
+            return
+        CHAT_LOG.write_text("\n".join(lines[-CHAT_SHOW:]) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+REPO_SLUG = "wann1216/workbuddy-decky"
+RELEASE_URL = "https://api.github.com/repos/%s/releases/latest" % REPO_SLUG
+
+
+def _ver_key(v):
+    """把 v1.0.10 / 4.0.0-pre1 这类版本号变成等长数字元组，便于比较。"""
+    import re as _re
+    nums = [int(x) for x in _re.findall(r"\d+", str(v or ""))][:4]
+    while len(nums) < 4:
+        nums.append(0)
+    return tuple(nums)
+
+
+def plugin_version():
+    """本地插件版本：优先 package.json，其次 plugin.json。"""
+    for name in ("package.json", "plugin.json"):
+        p = PLUGIN_DIR / name
+        try:
+            if p.is_file():
+                v = json.loads(p.read_text(encoding="utf-8")).get("version")
+                if v:
+                    return str(v)
+        except Exception:  # noqa: BLE001
+            pass
+    return "?"
+
+
+def latest_release_sync():
+    """GitHub /releases/latest —— 只返回正式版，预发布（-pre）本来就不会被它选中。"""
+    req = urllib.request.Request(RELEASE_URL, headers={"User-Agent": "workbuddy-decky"})
+    with _open(req) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def check_update_sync():
+    cur = plugin_version()
+    try:
+        d = latest_release_sync()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"ok": False, "current": cur,
+                    "error": "GitHub 上还没有发布版本（先发一个 release 才能检查）"}
+        return {"ok": False, "current": cur, "error": "HTTP %d" % exc.code}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "current": cur, "error": "%s: %s" % (type(exc).__name__, exc)}
+    latest = (d.get("tag_name") or "").lstrip("v") or "?"
+    return {"ok": True, "current": cur, "latest": latest,
+            "url": d.get("html_url", ""), "notes": (d.get("body") or "")[:400],
+            "newer": latest != "?" and cur != "?" and latest != cur}
+
+
+# Release 资产下载源：GitHub 直连经常被间歇阻断，按顺序都试一遍。
+ASSET_MIRRORS = ("", "https://ghproxy.net/", "https://gh-proxy.com/")
+
+
+def _download_asset(rel):
+    """尽力把发布包的 zip 拿下来：多域名 × 直连/绕代理，任一成功即返回 bytes。"""
+    asset_id, zip_url = None, ""
+    for a in rel.get("assets") or []:
+        if (a.get("name") or "").lower().endswith(".zip"):
+            zip_url = a.get("browser_download_url") or ""
+            asset_id = a.get("id")
+            break
+    if not zip_url:
+        raise RuntimeError("最新 Release 没有 zip 附件")
+
+    urls = []
+    if asset_id:
+        urls.append("https://api.github.com/repos/%s/releases/assets/%s" % (REPO_SLUG, asset_id))
+    for m in ASSET_MIRRORS:
+        urls.append(m + zip_url)
+
+    last = None
+    for u in urls:
+        for opener in (_OPENER_NO_PROXY, _OPENER):
+            try:
+                headers = {"User-Agent": "workbuddy-decky"}
+                if "/releases/assets/" in u:
+                    headers["Accept"] = "application/octet-stream"
+                req = urllib.request.Request(u, headers=headers)
+                with opener.open(req, timeout=HTTP_TIMEOUT) as r:
+                    blob = r.read()
+                if blob:
+                    logger.warning("workbuddy update downloaded from %s (%d bytes)", u, len(blob))
+                    return blob
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+                logger.warning("workbuddy update download failed %s -> %s", u, exc)
+    raise last or RuntimeError("所有下载源都失败")
+
+
+def _take_ownership():
+    """Decky 重启会把插件目录属主重置成 root，更新前用白名单里的 chown 抢回来。
+
+    sudoers 只放行这一条精确命令（-R armada:armada <plugins 目录>），不是开放任意 root。
+    """
+    try:
+        r = subprocess.run(
+            ["sudo", "-n", "chown", "-R", "armada:armada", str(PLUGIN_DIR.parent)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _providers_snapshot():
+    """记录当前提供方配置（只记 id / active，不碰 key），用于更新后核对没被冲掉。"""
+    try:
+        st = load_settings()
+    except Exception:  # noqa: BLE001
+        return {}
+    return {"active": st.get("active") or "",
+            "ids": sorted((st.get("providers") or {}).keys())}
+
+
+def _install_release_sync(rel):
+    """下载 Release 里的 zip，只覆盖 dist/index.js、main.py、package.json、plugin.json。"""
+    import io
+    import shutil
+    import zipfile
+
+    cur = plugin_version()
+    latest = (rel.get("tag_name") or "").lstrip("v") or "?"
+    try:
+        blob = _download_asset(rel)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "current": cur, "latest": latest,
+                "error": "下载安装包失败（网络）：%s" % exc}
+
+    files = {}
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        for info in z.infolist():
+            if info.is_dir():
+                continue
+            n = info.filename.replace("\\", "/")
+            base = n.rsplit("/", 1)[-1]
+            if n.endswith("dist/index.js") or base == "index.js":
+                files["dist/index.js"] = z.read(info)
+            elif base in ("main.py", "package.json", "plugin.json"):
+                files[base] = z.read(info)
+    if "dist/index.js" not in files:
+        return {"ok": False, "current": cur, "latest": latest,
+                "error": "zip 里没有 dist/index.js，安装包结构不对"}
+
+    before = _providers_snapshot()
+
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    # 备份放到 settings 目录：插件根目录常常是 root 拥有（Decky 装的），
+    # 在那边新建 .bak 会 Permission denied，不能因为备份失败就放弃更新。
+    backup_dir = SETTINGS_PATH.parent / "backup" / ts
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        backup_dir = None
+
+    written, failed = [], {}
+    fixed_owner = False
+    for rel_path, content in files.items():
+        dst = PLUGIN_DIR / rel_path
+        first_err = None
+        try:
+            if dst.is_file() and backup_dir is not None:
+                try:
+                    shutil.copy2(dst, backup_dir / rel_path.replace("/", "__"))
+                except OSError as exc:
+                    logger.warning("workbuddy update backup failed for %s: %s", rel_path, exc)
+            dst.write_bytes(content)
+            written.append(rel_path)
+            continue
+        except OSError as exc:
+            first_err = exc
+
+        # 权限问题（Decky 把目录重置成 root）→ 抢回属主再试一次
+        if isinstance(first_err, PermissionError) and not fixed_owner:
+            fixed_owner = True
+            if _take_ownership():
+                logger.warning("workbuddy update: took ownership back, retrying %s", rel_path)
+                try:
+                    dst.write_bytes(content)
+                    written.append(rel_path)
+                    continue
+                except OSError as exc2:
+                    first_err = exc2
+        failed[rel_path] = str(first_err)
+
+    # 只有前端或后端没写进去才算失败；plugin.json 之类写不进去就跳过（下次再说）
+    fatal = [k for k in ("dist/index.js", "main.py") if k in failed]
+    if fatal:
+        return {"ok": False, "current": cur, "latest": latest,
+                "error": "写入 %s 失败：%s" % (fatal[0], failed[fatal[0]]),
+                "written": written, "failed": failed}
+    # 只是换代码，settings.json 一个字节都没动；这里再核一遍，
+    # 确认用户自己加的提供方一个都没少（少一个就把这件事写进日志和返回结果）。
+    after = _providers_snapshot()
+    lost = [i for i in (before.get("ids") or []) if i not in (after.get("ids") or [])]
+    if lost:
+        logger.warning("workbuddy update kept providers but these look missing: %s", lost)
+
+    logger.warning("workbuddy auto update %s -> %s, wrote %s, skipped %s, providers %s",
+                   cur, latest, written, list(failed), after.get("ids"))
+    return {"ok": True, "current": cur, "latest": latest, "updated": bool(written),
+            "written": written, "failed": failed,
+            "providers_kept": after.get("ids") or [],
+            "providers_lost": lost}
+
+
+def auto_update_sync():
+    """自动更新：开关开启时调用，检查到新版就下载覆盖（重启 Decky 后生效）。"""
+    st = load_settings()
+    if not st.get("auto_update"):
+        return {"ok": True, "skipped": True, "current": plugin_version()}
+    try:
+        rel = latest_release_sync()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return {"ok": False, "current": plugin_version(),
+                    "error": "GitHub 上还没有发布版本"}
+        return {"ok": False, "current": plugin_version(), "error": "HTTP %d" % exc.code}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "current": plugin_version(),
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+    latest = (rel.get("tag_name") or "").lstrip("v") or "?"
+    cur = plugin_version()
+    # 只有「确实更新」才装，避免本地开发版被旧 Release 反向覆盖
+    if latest in ("", "?") or _ver_key(latest) <= _ver_key(cur):
+        return {"ok": True, "current": cur, "latest": latest, "updated": False,
+                "newer": _ver_key(latest) > _ver_key(cur)}
+    return _install_release_sync(rel)
+
+
+class Plugin:
+    async def chat_append(self, role, text):
+        """追加一条对话到本地记录（role: user / assistant）。"""
+        try:
+            CHAT_LOG.parent.mkdir(parents=True, exist_ok=True)
+            rec = {"t": int(time.time()), "role": str(role), "text": str(text)[:4000]}
+            with CHAT_LOG.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            _chat_trim()
+            return {"ok": True}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def chat_history(self, limit=50):
+        """读最近 limit 条对话（时间正序返回）。"""
+        try:
+            if not CHAT_LOG.exists():
+                return {"ok": True, "items": []}
+            lines = CHAT_LOG.read_text(encoding="utf-8").splitlines()
+            out = []
+            for line in lines[-int(limit):]:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+            return {"ok": True, "items": out, "total": len(lines)}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc), "items": []}
+
+    async def chat_clear(self):
+        try:
+            if CHAT_LOG.exists():
+                CHAT_LOG.unlink()
+            return {"ok": True}
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def chat(self, messages):
+        # ---- 本地快路径：这些不需要绕模型，避免"口头答应却没执行"
+        try:
+            _last = ""
+            if messages:
+                _last = str(messages[-1].get("content", ""))
+            _m = re.search(r"(?:卸载|删除|移除)\s*([A-Za-z0-9_.\-]{2,64})\s*(?:插件)?", _last)
+            if _m:
+                _r = await asyncio.to_thread(host_exec_sync, "uninstall", _m.group(1))
+                return {"ok": True, "content": _r.get("message") or _r.get("error") or "已处理"}
+            if re.search(r"(刷新|重启|重新加载).{0,6}(decky|插件栏|插件面板)", _last, re.I):
+                _r = await asyncio.to_thread(host_exec_sync, "decky-refresh", "")
+                _a = _r.get("after") or {}
+                return {"ok": True, "content": "已刷新 Decky：%s%s" % (
+                    _r.get("note") or "",
+                    ("｜现在的状态：" + (_a.get("verdict") or "")) if _a else "")}
+        except Exception:
+            pass
+
+        # ---- 走模型；回复里若带了 <<ACTION ...>>，执行后让它总结
+        try:
+            res = await asyncio.wait_for(
+                asyncio.to_thread(chat_sync, messages), timeout=CALL_TIMEOUT
+            )
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "模型响应超时（40 秒），稍后再试"}
+        if not res.get("ok"):
+            return res
+
+        clean, acts = extract_actions(res.get("content") or "")
+        if not acts:
+            return res
+
+        results = []
+        for a in acts:
+            r = await asyncio.to_thread(host_exec_sync, a["cmd"], a.get("arg", ""))
+            results.append({"cmd": a["cmd"], "arg": a.get("arg", ""), "result": r})
+
+        follow = list(messages or []) + [
+            {"role": "assistant", "content": clean or "（开始执行）"},
+            {"role": "user", "content": "【掌机执行结果】\n"
+             + json.dumps(results, ensure_ascii=False)[:3000]
+             + "\n请用中文简短汇报（3~6 行），不要再输出 <<ACTION>>。"},
+        ]
+        try:
+            res2 = await asyncio.wait_for(
+                asyncio.to_thread(chat_sync, follow), timeout=CALL_TIMEOUT
+            )
+            if res2.get("ok"):
+                res2["actions"] = results
+                return res2
+        except asyncio.TimeoutError:
+            pass
+
+        # 二次总结失败也要把执行结果告诉用户（不能"装完了却说超时"）
+        lines = []
+        for x in results:
+            rr = x["result"] or {}
+            lines.append("%s → %s" % (x["cmd"],
+                                      rr.get("message") or rr.get("note")
+                                      or rr.get("error") or "完成"))
+        return {"ok": True, "content": (clean + "\n\n" if clean else "") + "\n".join(lines),
+                "actions": results}
+
+    async def check_update(self):
+        """对比 GitHub 最新 release 与本地版本。"""
+        return await asyncio.to_thread(check_update_sync)
+
+    async def get_update_pref(self):
+        """读自动更新开关（存在 settings.json 的 auto_update）。"""
+        st = load_settings()
+        return {"ok": True, "auto": bool(st.get("auto_update")), "current": plugin_version()}
+
+    async def set_update_pref(self, enabled):
+        st = load_settings()
+        st["auto_update"] = bool(enabled)
+        try:
+            save_settings(st)
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        return {"ok": True, "auto": bool(enabled), "current": plugin_version()}
+
+    async def auto_update_run(self):
+        """开关开启时由面板触发：检查 + 有新版就下载覆盖。"""
+        return await asyncio.to_thread(auto_update_sync)
+
+    async def get_status(self):
+        try:
+            return await asyncio.to_thread(status_sync)
+        except Exception as exc:  # noqa: BLE001
+            return {"configured": False, "error": str(exc), "providers": []}
+
+    async def get_providers(self):
+        return await self.get_status()
+
+    async def set_active_provider(self, pid):
+        try:
+            return await asyncio.to_thread(set_active_sync, pid)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    async def add_provider(self, name, base_url, model, api_key):
+        try:
+            return await asyncio.to_thread(add_provider_sync, name, base_url, model, api_key)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    async def remove_provider(self, pid):
+        try:
+            return await asyncio.to_thread(remove_provider_sync, pid)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    async def inbox_recent(self, limit=5):
+        """最近收到的文件（只列文件本身，按时间倒序）。"""
+        root = Path.home() / "WorkBuddy-inbox"
+        out = []
+        try:
+            if root.is_dir():
+                dirs = sorted([d for d in root.iterdir() if d.is_dir()],
+                              key=lambda p: p.stat().st_mtime, reverse=True)
+                skip = {"item.json", "install-result.json", "message.txt"}
+                for d in dirs:
+                    for f in sorted(d.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
+                        if f.is_file() and f.name not in skip:
+                            out.append({"name": f.name,
+                                        "t": int(f.stat().st_mtime),
+                                        "size": f.stat().st_size})
+                        if len(out) >= int(limit):
+                            break
+                    if len(out) >= int(limit):
+                        break
+        except OSError:
+            pass
+        return {"ok": True, "items": out}
+
+    async def inbox_info(self):
+        return await asyncio.to_thread(inbox_info_sync)
+
+    async def inbox_poll(self):
+        return await asyncio.to_thread(inbox_poll_sync)
+
+    async def inbox_ack(self, item_id):
+        return await asyncio.to_thread(inbox_ack_sync, item_id)
+
+    async def host_jobs(self):
+        return await asyncio.to_thread(host_jobs_sync)
+
+    async def host_rollback(self, job_id):
+        return await asyncio.to_thread(host_rollback_sync, job_id)
+
+    async def host_exec(self, cmd, arg=""):
+        return await asyncio.to_thread(host_exec_sync, cmd, arg)
+
+    async def recent_files(self, limit=8):
+        """面板用：最近收到的文件（第一条就是「默认文件」）。"""
+        try:
+            items = recent_inbox_items(limit)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "items": []}
+        pinned = None
+        for it in items:
+            if it["files"]:
+                pinned = {"id": it["id"], "time": it["time"],
+                          "name": it["files"][0]["name"],
+                          "path": it["files"][0]["path"],
+                          "count": len(it["files"]),
+                          "text": it["text"]}
+                break
+        return {"ok": True, "items": items, "pinned": pinned}
+
+    async def _unload(self):
+        return True

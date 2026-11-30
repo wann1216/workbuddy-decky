@@ -1,0 +1,23 @@
+[Unit]
+Description=WorkBuddy local ops endpoint (JSON-RPC, socket-activated)
+After=network-online.target
+Wants=network-online.target
+# 由 socket 触发启动；空闲退出后不自动重启（端口仍由 socket 持有）
+Requires=wb-device.socket
+After=wb-device.socket
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+[Service]
+Type=simple
+User=armada
+WorkingDirectory=/var/home/armada/wb-device
+ExecStart=/usr/bin/python3 /var/home/armada/wb-device/wb_device.py
+Environment=WB_DEVICE_PORT=8765
+# 5 分钟没请求就退出，把 32MB 还回去；下次要用时由 socket 秒拉起
+Environment=WB_DEVICE_IDLE_EXIT=300
+# 正常退出（空闲）不重启；崩溃了也不死循环重试，等下次连接
+Restart=on-failure
+RestartSec=2
+StandardOutput=journal
+StandardError=journal

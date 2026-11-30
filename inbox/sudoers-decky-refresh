@@ -1,0 +1,6 @@
+# workbuddy-decky：允许免密重启 Decky PluginLoader（安装/更新插件后自动刷新用）
+# 只放行 plugin_loader 这一个 unit 的启停与状态查询
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl start plugin_loader
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl stop plugin_loader
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl restart plugin_loader
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl is-active plugin_loader

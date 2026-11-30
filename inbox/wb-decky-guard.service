@@ -1,0 +1,13 @@
+[Unit]
+Description=WorkBuddy Decky auto rollback-point (independent of Decky)
+# 不依赖 plugin_loader：Decky 挂了这条也要照样跑，它就是为那一刻准备的
+After=network.target
+
+[Service]
+Type=oneshot
+User=armada
+ExecStart=/usr/bin/python3 /var/home/armada/wb-device/decky_auto.py
+# 单次最多 1 分钟；失败不重试（下一次 tick 马上就到）
+TimeoutStartSec=60
+Nice=10
+IOSchedulingClass=idle

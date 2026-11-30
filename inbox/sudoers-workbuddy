@@ -1,0 +1,8 @@
+# workbuddy-decky：允许 armada 免密执行「安装类」命令
+# 只放行安装所需的具体程序，不开放任意 root 命令
+armada ALL=(root) NOPASSWD: /usr/bin/dpkg
+armada ALL=(root) NOPASSWD: /usr/bin/dpkg-deb
+armada ALL=(root) NOPASSWD: /usr/bin/dpkg-query
+armada ALL=(root) NOPASSWD: /usr/bin/dpkg-repack
+armada ALL=(root) NOPASSWD: /usr/bin/bootc usroverlay
+armada ALL=(root) NOPASSWD: /usr/bin/chown -R armada\:armada /var/home/armada/homebrew/plugins

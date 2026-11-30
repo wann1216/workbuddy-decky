@@ -1,0 +1,12 @@
+# workbuddy-decky：Decky 维护用的最小权限集合
+# 注意：sudoers 必须写绝对路径 —— 裸名 systemctl 会被拒绝（实测 a password is required）
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl start plugin_loader
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl stop plugin_loader
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl restart plugin_loader
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl is-active plugin_loader
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl reset-failed plugin_loader
+# uint 文件被改坏时修复需要它
+armada ALL=(root) NOPASSWD: /usr/bin/systemctl daemon-reload
+# Decky 重启后会把 services/ 和 plugins/ 属主重置成 root，要能抢回来
+armada ALL=(root) NOPASSWD: /usr/bin/chown -R armada\:armada /var/home/armada/homebrew/services
+armada ALL=(root) NOPASSWD: /usr/bin/chown -R armada\:armada /var/home/armada/homebrew/plugins

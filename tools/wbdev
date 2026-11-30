@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""wbdev —— 通过局域网 HTTP 操作本机服务，完全不依赖 SSH。
+
+后台跑着一个本地运维端口（systemd: wb-device，端口 8765，JSON-RPC over HTTP），
+这个脚本就是它的命令行外壳。
+
+用法：
+    wbdev host                  # 探活 + 系统信息
+    wbdev run "<命令>"           # 执行 shell（/bin/bash -lc）
+    wbdev sh                    # 从 stdin 读一段脚本执行
+    wbdev ls <路径>              # 列目录
+    wbdev cat <路径>             # 读文本文件
+    wbdev get <远端路径> [本地]   # 下载文件
+    wbdev put <本地文件> <远端路径> # 上传文件
+    wbdev shot [本地png]         # 截图
+    wbdev find                  # 扫局域网找主机（IP 变了用这个）
+
+配置（环境变量优先）：
+    WODIN_HOST   默认 192.168.3.47
+    WODIN_PORT   默认 8765
+    WODIN_TOKEN  默认读 ~/.config/wbdev/token
+"""
+import base64
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+PORT = int(os.environ.get("WODIN_PORT", "8765"))
+TOKEN_FILE = Path.home() / ".config" / "wbdev" / "token"
+CACHE_FILE = Path.home() / ".config" / "wbdev" / "host"
+
+# 主机的 WiFi 会在 192.168.0.x / 192.168.3.x 之间切，IP 会变，
+# 所以：显式环境变量 > 上次成功的缓存 > 局域网扫描。
+HOST = ""
+
+
+def _subnets():
+    """本机所有 /24 网段前缀，例如 192.168.3（用 ip 命令，不猜）。"""
+    out = set()
+    try:
+        import subprocess
+        r = subprocess.run(["ip", "-4", "-o", "addr", "show"],
+                           capture_output=True, timeout=5)
+        for line in r.stdout.decode("utf-8", "replace").splitlines():
+            m = re.search(r"inet (\d+\.\d+\.\d+)\.\d+/", line)
+            if not m:
+                continue
+            prefix = m.group(1)
+            # 只留 RFC1918 私网段，跳过 lo / docker0(128.128) / Meta(198.18) 之类
+            a, b = prefix.split(".")[0], prefix.split(".")[1]
+            priv = (a == "10"
+                    or (a == "172" and 16 <= int(b) <= 31)
+                    or (a == "192" and b == "168")
+                    or (a == "192" and b == "168"))
+            if not priv:
+                continue
+            out.add(prefix)
+    except Exception:  # noqa: BLE001
+        pass
+    return sorted(out)
+
+
+def discover(verbose=False):
+    """扫本机所在网段，找开着 8765 的主机。无线程：非阻塞 connect + select。"""
+    import select
+    import socket
+
+    prefixes = _subnets()
+    if not prefixes:
+        return ""
+    if verbose:
+        print("扫描 %s …" % "、".join(p + ".0/24" for p in prefixes), flush=True)
+
+    socks, bysock = [], {}
+    for prefix in prefixes:
+        for last in range(1, 255):
+            ip = "%s.%d" % (prefix, last)
+            sk = socket.socket()
+            sk.setblocking(False)
+            try:
+                sk.connect_ex((ip, PORT))
+            except OSError:
+                pass
+            socks.append(sk)
+            bysock[sk] = ip
+
+    alive, deadline = [], time.time() + 3.0
+    pending = list(socks)
+    while pending and time.time() < deadline:
+        try:
+            _, wr, bad = select.select([], pending, pending, 0.25)
+        except OSError:
+            break
+        for sk in wr:
+            err = sk.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if err == 0:
+                alive.append(bysock[sk])
+        for sk in bad:
+            pending.remove(sk) if sk in pending else None
+        for sk in wr:
+            if sk in pending:
+                pending.remove(sk)
+        if alive:
+            break
+    for sk in socks:
+        sk.close()
+    return alive[0] if alive else ""
+
+
+def resolve_host(force=False):
+    """定下要连的 IP。"""
+    global HOST
+    if HOST and not force:
+        return HOST
+    env = (os.environ.get("WODIN_HOST") or "").strip()
+    if env:
+        HOST = env
+        return HOST
+    if not force:
+        try:
+            cached = CACHE_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            cached = ""
+        if cached:
+            HOST = cached
+            return HOST
+    ip = discover(verbose=True)
+    if not ip:
+        sys.exit("局域网里没找到主机（%d 端口）。确认同一 WiFi 且 wb-device 在跑。" % PORT)
+    HOST = ip
+    try:
+        CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE_FILE.write_text(ip + "\n", encoding="utf-8")
+    except OSError:
+        pass
+    print("找到主机：%s" % ip, flush=True)
+    return HOST
+
+
+def token():
+    t = (os.environ.get("WODIN_TOKEN") or "").strip()
+    if t:
+        return t
+    try:
+        return TOKEN_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        sys.exit("没找到令牌：设 WODIN_TOKEN，或写进 %s" % TOKEN_FILE)
+
+
+def call(name, args=None, timeout=120):
+    resolve_host()
+    body = json.dumps({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": name, "arguments": args or {}},
+    }).encode()
+    req = urllib.request.Request(
+        "http://%s:%d/mcp" % (HOST, PORT), data=body, method="POST",
+        headers={"Authorization": "Bearer " + token(),
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode())
+    except urllib.error.URLError as exc:
+        sys.exit("连不上主机 %s:%d —— %s（检查同一 WiFi、wb-device 是否在跑）"
+                 % (HOST, PORT, exc))
+    if "error" in d:
+        sys.exit("调用失败：%s" % d["error"])
+    out = []
+    for c in d.get("result", {}).get("content", []):
+        if c.get("type") == "text":
+            out.append(c.get("text", ""))
+    return "\n".join(out)
+
+
+def call_raw(name, args=None, timeout=120):
+    """返回 (text, image_b64) —— 截图这类是 image 段。"""
+    resolve_host()
+    body = json.dumps({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": name, "arguments": args or {}},
+    }).encode()
+    req = urllib.request.Request(
+        "http://%s:%d/mcp" % (HOST, PORT), data=body, method="POST",
+        headers={"Authorization": "Bearer " + token(),
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            d = json.loads(r.read().decode())
+    except urllib.error.URLError as exc:
+        sys.exit("连不上主机 %s:%d —— %s" % (HOST, PORT, exc))
+    if "error" in d:
+        sys.exit("调用失败：%s" % d["error"])
+    texts, img = [], ""
+    for c in d.get("result", {}).get("content", []):
+        if c.get("type") == "text":
+            texts.append(c.get("text", ""))
+        elif c.get("type") == "image":
+            img = c.get("data", "")
+    return "\n".join(texts), img
+
+
+def run(cmd, quiet=False):
+    raw = call("run_command", {"command": cmd})
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        if not quiet:
+            print(raw)
+        return 1 if "error" in raw.lower() else 0
+    if d.get("stdout"):
+        sys.stdout.write(d["stdout"])
+    if d.get("stderr"):
+        sys.stderr.write(d["stderr"])
+    return int(d.get("returncode") or 0)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
+    a = sys.argv[1]
+
+    if a == "find":
+        ip = discover(verbose=True)
+        if ip:
+            global HOST
+            HOST = ip
+            try:
+                CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                CACHE_FILE.write_text(ip + "\n", encoding="utf-8")
+            except OSError:
+                pass
+            print("主机：%s:%d" % (ip, PORT))
+            return 0
+        print("没找到")
+        return 1
+
+    if a in ("host", "info"):
+        print(call("info"))
+        return 0
+
+    if a == "run":
+        if len(sys.argv) < 3:
+            sys.exit("用法：wbdev run \"<命令>\"")
+        return run(" ".join(sys.argv[2:]))
+
+    if a == "sh":
+        script = sys.stdin.read()
+        if not script.strip():
+            sys.exit("stdin 是空的")
+        return run(script)
+
+    if a == "ls":
+        print(call("list_dir", {"path": sys.argv[2] if len(sys.argv) > 2 else "."}))
+        return 0
+
+    if a == "cat":
+        if len(sys.argv) < 3:
+            sys.exit("用法：wbdev cat <路径>")
+        print(call("read_file", {"path": sys.argv[2]}))
+        return 0
+
+    if a == "get":
+        if len(sys.argv) < 3:
+            sys.exit("用法：wbdev get <远端路径> [本地路径]")
+        remote = sys.argv[2]
+        local = sys.argv[3] if len(sys.argv) > 3 else os.path.basename(remote)
+        raw = call("download_file", {"path": remote}, timeout=300)
+        try:
+            d = json.loads(raw)
+            blob = base64.b64decode(d.get("base64") or d.get("content") or "")
+        except Exception:  # noqa: BLE001
+            sys.exit("下载返回格式异常：%s" % raw[:200])
+        Path(local).write_bytes(blob)
+        print("已保存 %s（%d 字节）" % (local, len(blob)))
+        return 0
+
+    if a == "put":
+        if len(sys.argv) < 4:
+            sys.exit("用法：wbdev put <本地文件> <远端路径>")
+        src, dst = sys.argv[2], sys.argv[3]
+        blob = Path(src).read_bytes()
+        print(call("upload_file", {"path": dst,
+                                  "content": base64.b64encode(blob).decode()}))
+        return 0
+
+    if a == "shot":
+        out = sys.argv[2] if len(sys.argv) > 2 else "shot.png"
+        text, img = call_raw("screenshot", {})
+        if not img:
+            print(text or "拿不到屏幕画面")
+            return 1
+        blob = base64.b64decode(img)
+        Path(out).write_bytes(blob)
+        print("已保存 %s（%d 字节）" % (out, len(blob)))
+        return 0
+
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
