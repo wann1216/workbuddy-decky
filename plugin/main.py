@@ -642,6 +642,7 @@ ACTION_CMDS = (
     ("system-info", "看系统版本/渠道/内核/运行时长；arg=check 会联网查渠道有没有新版"),
     ("logs", "看服务日志（只读）；arg 留空=最近 1 小时告警总览，arg=unit 名看详情"),
     ("power-status", "看功耗档位/CPU 频率/温度/电量（只读，不能改）"),
+    ("opt-status", "看优化相关设置：功耗 + 超分(Vela/SGSR3) + 插帧(LSFG) + FrameWing（只读）；arg 填 appid 只看单个游戏"),
     ("auto-update", "看系统镜像自动更新状态（是否开启/下次检查/有无待重启的新版）"),
     ("clean-inbox", "清空已收取的收件"),
     ("net-status", "网络通道状态"),
@@ -676,8 +677,22 @@ def capability_context():
         "（改功耗档位/TDP、切系统更新渠道、修休眠唤醒、调风扇、改系统设置、编辑任意文件），"
         "就直说「这个我在面板里做不到」，并建议他打开电脑用 WorkBuddy 处理。"
         "**绝对不要**先答应「我帮你改/我帮你调」然后什么都没做 —— 那比直接说做不到更糟。",
-        "7. `logs` 与 `power-status` 是**只读**的：能看到日志与当前功耗/温度，但**改不了**。"
-        "看完可以分析、给建议，但不要说「已经帮你调好了」。",
+        "7. `logs`、`power-status`、`opt-status` 都是**只读**的：能看到日志、功耗和各项优化设置，"
+        "但**改不了**。看完可以分析、给建议，但不要说「已经帮你调好了」。",
+        "",
+        "8. **用户说卡顿/掉帧/帧数低/画面糊/想优化/想调设置时，先输出 opt-status，不要只看功耗。**"
+        "（opt-status 的返回里**已经包含功耗档位、GPU 上限、温度**，看完不必再单独调 power-status，"
+        "省一次往返。）"
+        "掌机上的「优化」是四件事叠在一起，只看 CPU/GPU 档位必然误判：",
+        "   - 功耗档位与 GPU 上限（armada-control / armada-powerd）",
+        "   - 超分：Vela 的 SGSR3 / FSR4-NPU，per-game 在 upscale 插件里",
+        "   - 插帧：LSFG-VK 的倍率与目标帧率，per-game 在 conf-v2.toml 里",
+        "   - 帧生成与兼容绕行：FrameWing 的 base_fps、dxvkFrameRate 等",
+        "   典型误判：GPU 上限被压到 80% 却只建议加功耗；插帧已经 3x 但基础帧 30 都不到，"
+        "那时瓶颈是基础帧不是插帧，再提倍率只会更糊。**先看全，再下结论。**",
+        "",
+        "9. 你**能看**这些插件的设置（opt-status），但**改不了**。给出建议时说清「去哪个插件的面板改哪一项」，"
+        "不要假装改过了。要批量改配置，建议用户用电脑上的 WorkBuddy。",
         "",
         "可用命令：",
     ]
@@ -1114,42 +1129,61 @@ class Plugin:
         except Exception:
             pass
 
-        # ---- 走模型；回复里若带了 <<ACTION ...>>，执行后让它总结
-        try:
-            res = await asyncio.wait_for(
-                asyncio.to_thread(chat_sync, messages), timeout=CALL_TIMEOUT
-            )
-        except asyncio.TimeoutError:
-            return {"ok": False, "error": "模型响应超时（40 秒），稍后再试"}
-        if not res.get("ok"):
-            return res
-
-        clean, acts = extract_actions(res.get("content") or "")
-        if not acts:
-            return res
-
+        # ---- 走模型；回复里若带了 <<ACTION ...>>，执行后继续下一轮
+        #
+        # 思考层次（最多 3 轮）：
+        #   第 1 轮：判断要不要动手 → 不动手就直接是答案（简单问答 1 轮结束）
+        #   第 2 轮：看到执行结果后总结 → 一般任务到这结束
+        #   第 3 轮：第 2 轮看完结果发现「还差一步」时才开始用（复杂任务）
+        #
+        # 为什么要有第 3 轮：两轮的旧实现里，第 2 轮的提示写死了「不要再输出 ACTION」，
+        # 于是模型即便判断还需要再补一步（比如先看 opt-status 再针对性看某个游戏的
+        # launch.json），那一步也只能被丢掉，最后给个半成品结论。
+        # 上限仍然卡在 3：单轮 40 秒，面板又小，再往上加用户会以为卡死了。
+        MAX_ROUNDS = 3
+        convo = list(messages or [])
         results = []
-        for a in acts:
-            r = await asyncio.to_thread(host_exec_sync, a["cmd"], a.get("arg", ""))
-            results.append({"cmd": a["cmd"], "arg": a.get("arg", ""), "result": r})
+        clean = ""
+        for rnd in range(1, MAX_ROUNDS + 1):
+            last = rnd == MAX_ROUNDS
+            try:
+                res = await asyncio.wait_for(
+                    asyncio.to_thread(chat_sync, convo), timeout=CALL_TIMEOUT
+                )
+            except asyncio.TimeoutError:
+                if rnd == 1:
+                    return {"ok": False, "error": "模型响应超时（40 秒），稍后再试"}
+                break  # 已经有执行结果了，下面按结果兜底汇报
+            if not res.get("ok"):
+                if rnd == 1:
+                    return res
+                break
 
-        follow = list(messages or []) + [
-            {"role": "assistant", "content": clean or "（开始执行）"},
-            {"role": "user", "content": "【掌机执行结果】\n"
-             + json.dumps(results, ensure_ascii=False)[:3000]
-             + "\n请用中文简短汇报（3~6 行），不要再输出 <<ACTION>>。"},
-        ]
-        try:
-            res2 = await asyncio.wait_for(
-                asyncio.to_thread(chat_sync, follow), timeout=CALL_TIMEOUT
-            )
-            if res2.get("ok"):
-                res2["actions"] = results
-                return res2
-        except asyncio.TimeoutError:
-            pass
+            clean, acts = extract_actions(res.get("content") or "")
+            if not acts:
+                # 这一轮没有动作 = 它就是最终答复
+                res["content"] = clean or res.get("content") or ""
+                if results:
+                    res["actions"] = results
+                return res
 
-        # 二次总结失败也要把执行结果告诉用户（不能"装完了却说超时"）
+            for a in acts:
+                r = await asyncio.to_thread(host_exec_sync, a["cmd"], a.get("arg", ""))
+                results.append({"cmd": a["cmd"], "arg": a.get("arg", ""), "result": r})
+
+            if last:
+                break
+            convo = convo + [
+                {"role": "assistant", "content": clean or "（开始执行）"},
+                {"role": "user", "content": "【掌机执行结果】\n"
+                 + json.dumps(results, ensure_ascii=False)[:3000]
+                 + "\n请用中文简短汇报（3~6 行）。"
+                   "如果还需要下一步动作才能完成，就再输出 <<ACTION>>；"
+                   "如果已经够了，直接汇报，不要再输出动作。"},
+            ]
+
+        # 到轮次上限或中途失败：把已经执行的结果如实告诉用户
+        # （不能出现"装完了却说超时"这种前后矛盾）
         lines = []
         for x in results:
             rr = x["result"] or {}

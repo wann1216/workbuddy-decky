@@ -662,6 +662,7 @@ HOST_CMDS = {
     "auto-update": "系统镜像自动更新状态（是否开启/下次检查/有无待重启的新版）",
     "logs": "服务日志（只读；arg 留空=最近 1 小时告警，arg=unit 名看详情）",
     "power-status": "功耗档位/CPU 频率/温度/电量（只读）",
+    "opt-status": "优化相关设置汇总：功耗档位 + 超分/Vela + 插帧/LSFG + FrameWing（只读，arg=appid 可过滤单个游戏）",
     "clean-inbox": "清空已收取的收件",
     "rollback": "回滚指定任务（需 id）",
     "install": "按路径安装（需 path）",
@@ -846,8 +847,11 @@ def exec_host(cmd, arg=""):
     if cmd in ("net-status", "net-direct", "net-rule"):
         return _net(cmd)
 
+    # 注意：这里还有一个「转发给 decky_tools.handle」的显式列表，
+    # 和上面的 HOST_CMDS 是**两份**名单。新命令只加 HOST_CMDS 不够，
+    # 不在这里登记会一路落到末尾的 "未实现"（opt-status 第一次就踩了这个）。
     if cmd in ("decky-status", "decky-refresh", "decky-find", "decky-guard", "decky-versions",
-               "system-info", "logs", "power-status", "auto-update",
+               "system-info", "logs", "power-status", "opt-status", "auto-update",
                "decky-backup", "decky-rollback", "decky-repair", "decky-plugin-fix",
                "analyze", "steam-shortcut", "steam-restart"):
         if _dt is None:

@@ -587,6 +587,201 @@ def power_status():
     }
 
 
+# ---------------------------------------------------------------- 优化相关设置
+# 掌机上的「优化」不止功耗档位一件事。四类插件各管一段，光看 CPU/GPU 会漏：
+#   upscale    → Vela 超分（SGSR3 / FSR4-NPU），per-game 存 kits/<appid>/launch.json
+#   lsfg-vk    → 插帧倍率与目标帧率，全局 + per-game profile 在 conf-v2.toml
+#   FrameWing  → 帧生成/兼容层绕行（base_fps、dxvkFrameRate 之类），profiles.json
+#   armada-control（底层 armada-powerd） → 功耗档位 / GPU 上限
+UPSCALE_DIR = HOME / "homebrew" / "settings" / "upscale"
+UPSCALE_KITS = UPSCALE_DIR / "kits"
+LSFG_CONF = HOME / ".config" / "lsfg-vk-arm64" / "conf-v2.toml"
+FRAMEWING_PROFILES = HOME / ".local" / "share" / "framewing" / "profiles.json"
+
+
+def _load_json_soft(path):
+    """读 JSON；文件不在或坏了都返回 None（不抛，免得一条读不到整条命令失败）。"""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _parse_toml_soft(path):
+    """读 TOML。优先 tomllib（3.11+），没有就退回手写的极简解析。
+
+    掌机是 Python 3.14，正常走 tomllib；fallback 只是防止换环境后整个命令哑掉。
+    """
+    try:
+        import tomllib  # noqa: PLC0415
+        return tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        pass
+    out, sect = {}, None
+    try:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[[") and line.endswith("]]"):
+                sect = []
+                out.setdefault(line[2:-2], []).append({})
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                sect = out.setdefault(line[1:-1], {})
+                continue
+            if "=" in line and isinstance(sect, dict):
+                k, _, v = line.partition("=")
+                sect[k.strip()] = v.strip().strip('"')
+    except OSError:
+        return {}
+    return out
+
+
+def _upscale_summary(want_app=None):
+    """超分（Vela / SGSR3）现状：全局开关了哪些游戏 + per-game 启动参数。"""
+    conf = _load_json_soft(UPSCALE_DIR / "settings.json") or {}
+    sgsr3 = [str(x) for x in (conf.get("sgsr3") or [])]
+    games = []
+    if UPSCALE_KITS.is_dir():
+        for d in sorted(UPSCALE_KITS.iterdir()):
+            if not d.is_dir():
+                continue
+            launch = _load_json_soft(d / "launch.json") or {}
+            if not launch:
+                continue
+            appid = str(launch.get("appid") or d.name)
+            if want_app and appid != want_app:
+                continue
+            games.append({
+                "appid": appid,
+                "on": bool(launch.get("on")),
+                "mode": launch.get("mode") or "",
+                "sgsr3": appid in sgsr3,
+            })
+    return {
+        "plugin": "upscale（Vela 超分 / SGSR3 / FSR4-NPU）",
+        "sgsr3_appids": sgsr3,
+        "gamescope_reset": conf.get("gamescope_reset"),
+        "games": games,
+        "config": str(UPSCALE_DIR / "settings.json"),
+    }
+
+
+def _lsfg_summary(want_app=None):
+    """插帧（LSFG-VK）现状：倍率、目标帧率、per-game profile。"""
+    conf = _parse_toml_soft(LSFG_CONF)
+    glob_ = conf.get("global") or {}
+    profs = []
+    for pr in (conf.get("profile") or []):
+        if not isinstance(pr, dict):
+            continue
+        active = [str(x) for x in (pr.get("active_in") or [])]
+        if want_app and want_app not in active:
+            continue
+        profs.append({
+            "name": pr.get("name") or "",
+            "apps": active,
+            "multiplier": pr.get("multiplier"),
+            "target_fps": pr.get("target_fps"),
+            "pacing": pr.get("pacing_mode") or "",
+            "adaptive": pr.get("adaptive_recovery"),
+        })
+    return {
+        "plugin": "lsfg-vk-arm64（插帧）",
+        "dll_ok": bool(glob_.get("dll")),
+        "allow_fp16": glob_.get("allow_fp16"),
+        "profiles": profs,
+        "config": str(LSFG_CONF),
+    }
+
+
+def _framewing_summary(want_app=None):
+    """FrameWing 现状：base_fps 与关键绕行开关（per-appid）。"""
+    data = _load_json_soft(FRAMEWING_PROFILES) or {}
+    out = []
+    for appid, pr in (data.items() if isinstance(data, dict) else []):
+        if not isinstance(pr, dict):
+            continue
+        if want_app and str(appid) != want_app:
+            continue
+        wa = pr.get("workarounds") or {}
+        out.append({
+            "appid": str(appid),
+            "base_fps": pr.get("base_fps"),
+            "dxvk_fps": wa.get("dxvkFrameRate"),
+            "hdr_off": wa.get("disableHdr"),
+            "zink": wa.get("enableZink"),
+            "wow64": wa.get("enableWow64"),
+        })
+    return {
+        "plugin": "FrameWing（帧生成 / 兼容绕行）",
+        "profiles": out,
+        "config": str(FRAMEWING_PROFILES),
+    }
+
+
+def opt_status(appid=""):
+    """一次性汇总「优化」相关设置 —— **只读**。
+
+    为什么要合成一条命令：用户问「为什么卡」时，正确的排查面是
+    功耗档位 + 超分 + 插帧 + 帧生成 四件事，只看 CPU/GPU 会得出错结论
+    （比如 GPU 上限被压到 80%、插帧倍率 3x 却只有 30 帧，那瓶颈根本不在功耗）。
+    """
+    appid = str(appid or "").strip()
+    ps = power_status()
+    power = {
+        "profile": ps.get("profile") or "",
+        "cpu": ps.get("cpu"),
+        "gpu": ps.get("gpu"),
+        "gpu_max": ps.get("gpu_max") or "",
+        "temp_max": ps.get("temp_max") or "",
+        "battery": ps.get("battery") or "",
+    }
+    try:
+        up = _upscale_summary(appid or None)
+    except Exception as exc:  # noqa: BLE001
+        up = {"error": str(exc)}
+    try:
+        lsfg = _lsfg_summary(appid or None)
+    except Exception as exc:  # noqa: BLE001
+        lsfg = {"error": str(exc)}
+    try:
+        fw = _framewing_summary(appid or None)
+    except Exception as exc:  # noqa: BLE001
+        fw = {"error": str(exc)}
+
+    bits = []
+    if power.get("profile"):
+        bits.append("功耗 %s" % power["profile"])
+    gmax = ((power.get("gpu") or {}).get("max") or "")
+    if gmax:
+        bits.append("GPU 上限 %s" % gmax)
+    if up.get("sgsr3_appids"):
+        bits.append("超分 SGSR3 %d 款" % len(up["sgsr3_appids"]))
+    if up.get("games"):
+        on = [g for g in up["games"] if g.get("on")]
+        bits.append("超分启用 %d/%d 款" % (len(on), len(up["games"])))
+    if lsfg.get("profiles"):
+        m = [str(p.get("multiplier")) for p in lsfg["profiles"] if p.get("multiplier")]
+        bits.append("插帧 %d 档%s" % (len(lsfg["profiles"]),
+                                     ("（倍率 " + "/".join(m[:3]) + "）") if m else ""))
+    if fw.get("profiles"):
+        bits.append("FrameWing %d 款" % len(fw["profiles"]))
+
+    return {
+        "ok": True,
+        "appid": appid,
+        "power": power,
+        "upscale": up,
+        "lsfg": lsfg,
+        "framewing": fw,
+        "note": ("只读：只报告超分/插帧/帧生成/功耗的当前设置。"
+                 "要改这些必须回到对应插件面板，或用电脑上的 WorkBuddy 处理"),
+        "message": " · ".join(bits) or "读不到优化相关设置",
+    }
+
+
 BOOTC_TIMER = "bootc-fetch-apply-updates.timer"
 BOOTC_LOG = DECKY_STATE / "bootc-updates.log"
 BOOTC_STAGED = DECKY_STATE / "bootc-staged-version"
@@ -1512,6 +1707,8 @@ def handle(cmd, arg=""):
         return logs(arg)
     if cmd == "power-status":
         return power_status()
+    if cmd == "opt-status":
+        return opt_status(arg)
     if cmd == "auto-update":
         return auto_update_status()
     if cmd == "system-info":

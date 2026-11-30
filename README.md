@@ -206,11 +206,52 @@ inbox/inbox_handler.py  收件箱的一次性请求处理器（由 socat 每连�
 | `system-info [check]` | 系统版本 / 渠道 / 内核 / 运行时长；`check` 时联网查渠道有没有新版 |
 | `logs [unit]` | 服务日志（**只读**）；留空=最近 1 小时错误总览，填 unit 名看详情 |
 | `power-status` | 功耗档位 / CPU 频率 / **GPU 频率与上限** / 温度 / 电量（**只读**，不能改） |
+| `opt-status [appid]` | **优化相关设置汇总**（只读）：功耗档位 + 超分(Vela/SGSR3) + 插帧(LSFG) + FrameWing |
 | `auto-update` | 系统镜像自动更新状态（是否开启 / 下次检查 / 有无待重启的新版） |
 | `decky-status` / `decky-refresh` / `decky-repair` / `decky-rollback` | Decky 状态、刷新、修复、回滚 |
 | `steam-shortcut <名称\|exe>` | 写 Steam 快捷方式 |
 
 调用链：`index.js → callable → main.py → GET /i/<token>/exec?cmd=… → installer.exec_host()`
+
+### 为什么优化类问题要先看 `opt-status`
+
+掌机上的「优化」是四件事叠在一起，只看 CPU/GPU 档位会得出错结论：
+
+| 哪一层 | 谁管 | 配置在哪 |
+|---|---|---|
+| 功耗档位 / GPU 上限 | `armada-control` → `armada-powerd` | `/etc/armada/power-profiles.conf` |
+| 超分（Vela SGSR3 / FSR4-NPU） | `upscale` 插件 | `~/homebrew/settings/upscale/{settings.json,kits/<appid>/launch.json}` |
+| 插帧（LSFG-VK 倍率 / 目标帧率） | `lsfg-vk-arm64` | `~/.config/lsfg-vk-arm64/conf-v2.toml` |
+| 帧生成 / 兼容绕行（`base_fps`、`dxvkFrameRate`） | `FrameWing` | `~/.local/share/framewing/profiles.json` |
+
+`opt-status` 一次把这四层读全，所以模型能看出「GPU 已经满频、温度也不高，卡的是基础帧被
+FrameWing 限在 30」这类结论，而不是笼统地建议「加功耗」。`arg` 填 appid 可只看单个游戏。
+
+### 思考层次：最多 3 轮
+
+一次对话最多走 3 轮模型调用：
+
+| 轮次 | 干什么 | 什么时候用到 |
+|---|---|---|
+| 第 1 轮 | 判断要不要动手；不动手就是最终答案 | 所有对话（纯问答 1 轮结束） |
+| 第 2 轮 | 看到执行结果后总结 | 需要动手的任务 |
+| 第 3 轮 | 第 2 轮看完结果发现「还差一步」时继续 | 复杂任务 |
+
+旧实现只有 2 轮，且第 2 轮的提示写死了「不要再输出 ACTION」——模型即便判断还需要补一步也
+只能丢掉，最后给个半成品。现在第 2 轮的提示改成「还需要就再输出动作，够了就直接汇报」。
+
+实测：问「over the hill 卡怎么办」→ 动作链 `opt-status → power-status` → 三轮出结论；
+问「你好」→ 0 动作、1 轮结束，不会被拖慢。
+
+### 加新命令要改两处白名单
+
+`installer.py` 里有**两份**名单，只改一份会一路落到「未实现」：
+
+1. `HOST_CMDS`（顶部字典，给「不支持的指令」提示和校验用）
+2. `exec_host()` 里那个 `if cmd in (...)` 的 **decky_tools 转发列表**
+
+第三条是 `plugin/main.py` 的 `ACTION_CMDS`（模型看到的命令说明，`ALLOWED_ACTIONS` 由它推导）。
+`opt-status` 第一次就是只加了 1 和 3、漏了 2，模型调了却拿到「未实现」。
 
 ### 三个「更新」不要混
 
