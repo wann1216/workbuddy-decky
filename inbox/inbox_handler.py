@@ -256,7 +256,7 @@ details.maint[open]>summary .arrow{transform:rotate(90deg)}
     <div class="chat short" id="talk" style="margin-top:14px"></div>
     <!-- 三个按钮统一用 ghost（浅灰底 + 深色字），跟页面其它浅灰控件一致；
          原来「直接对话」用 primary 蓝底，在浅色页面上过于跳，用户要求改掉。 -->
-    <p class="hint">回车直接发送对话；Shift+回车换行。带附件时请用「发到收件箱」。</p>
+    <p class="hint">回车发到收件箱；Shift+回车换行。想直接对话请点「直接对话」。</p>
     <input id="file" type="file" multiple>
     <div id="files" class="files"></div>
     <div id="msg" class="msg"></div>
@@ -379,7 +379,8 @@ function putStream(f,text){
     return {ok:true};
   })();
 }
-$('#send').onclick=async()=>{
+// 发到收件箱（回车默认走这里，见下方 keydown）
+const sendToInbox=async()=>{
   const text=$('#text').value.trim();
   if(!text && picked.length===0){$('#msg').className='err';$('#msg').textContent='写点内容或选个附件';return;}
   $('#send').disabled=true;$('#msg').className='';$('#msg').textContent='发送中…';
@@ -403,6 +404,7 @@ $('#send').onclick=async()=>{
   // 插件端记录到自己那一行需要一点时间，稍后再拉一次
   setTimeout(()=>{ void loadHist(); }, 2500);
 };
+$('#send').onclick=()=>void sendToInbox();
 // ---------------- 对话记录（和面板里的「对话记录」是同一份 chat.jsonl） ----------------
 const HAPI='/i/'+TOKEN+'/history';
 const SHOW_DEFAULT=3;
@@ -552,13 +554,14 @@ async function askSend(){
 const _talkBtn=document.querySelector('#talkBtn');
 if(_talkBtn) _talkBtn.onclick=()=>void askSend();
 
-// 回车直接发送（含手机软键盘的「发送/确定」键），Shift+回车才是换行。
-// 用 keyCode===229 判中文输入法的候选确认，避免选词时误发。
+// 回车 = **发到收件箱**（用户要求，原来错发成了直接对话）；
+// Shift+回车换行。手机软键盘的「发送/确定」也走这里。
+// keyCode===229 用来判中文输入法的候选确认，避免选词时误发。
 const _ta=document.querySelector('#text');
 if(_ta) _ta.addEventListener('keydown', e=>{
   if(e.key!=='Enter' || e.shiftKey || e.isComposing || e.keyCode===229) return;
   e.preventDefault();
-  void askSend();
+  void sendToInbox();
 });
 
 // ---------------- 掌机维护 ----------------
