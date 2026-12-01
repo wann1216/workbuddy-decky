@@ -21,12 +21,44 @@ HTTP_TIMEOUT = 30
 # 掌机上的 Decky 是 PyInstaller 打包的，内嵌 Python 没有系统 CA 证书链，
 # 所有 https 请求都会卡在证书校验（CERTIFICATE_VERIFY_FAILED / UNEXPECTED_EOF）。
 # 这里统一用「不校验证书」的上下文，并且准备一份绕过代理的备用 opener。
-_SSL_CTX = ssl._create_unverified_context()
-_OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=_SSL_CTX))
-_OPENER_NO_PROXY = urllib.request.build_opener(
-    urllib.request.ProxyHandler({}),
-    urllib.request.HTTPSHandler(context=_SSL_CTX),
-)
+# 2026-12-01 省内存：SSL 上下文和两个 opener 改成「第一次真要联网才建」。
+# 原来在 import 时就建好，闲时一直占着；面板不开、不发请求时这份内存纯浪费。
+_SSL_CTX = None
+_OPENER = None
+_OPENER_NO_PROXY = None
+
+
+def _openers():
+    """按需创建 opener。返回 (直连, 绕过代理)。"""
+    global _SSL_CTX, _OPENER, _OPENER_NO_PROXY
+    if _OPENER is None:
+        _SSL_CTX = ssl._create_unverified_context()
+        _OPENER = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_SSL_CTX))
+        _OPENER_NO_PROXY = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=_SSL_CTX),
+        )
+    return _OPENER, _OPENER_NO_PROXY
+
+
+class _LazyOpener:
+    """`_OPENER.open(...)` 写法保持不变，但底层第一次调用才真的建起来。"""
+
+    __slots__ = ("_no_proxy", "_impl")
+
+    def __init__(self, no_proxy=False):
+        self._no_proxy = no_proxy
+        self._impl = None
+
+    def open(self, *a, **k):
+        if self._impl is None:
+            self._impl = _openers()[1 if self._no_proxy else 0]
+        return self._impl.open(*a, **k)
+
+
+_OPENER = _LazyOpener()
+_OPENER_NO_PROXY = _LazyOpener(True)
 
 
 def _open(req):
@@ -54,7 +86,10 @@ def _net_selftest():
     """
     import threading
 
-    if os.environ.get("WB_SKIP_SELFTEST"):
+    # 2026-12-01：默认不跑。它只是排障用（打两行 TLS 结论），
+    # 却要在每次加载时起一个线程、发两个外网请求、常驻一份 SSL 栈。
+    # 需要时叫起来一次：WB_SELFTEST=1 重启插件即可。
+    if not os.environ.get("WB_SELFTEST") or os.environ.get("WB_SKIP_SELFTEST"):
         return
 
     def run():
@@ -80,6 +115,28 @@ def _net_selftest():
 
 _net_selftest()
 
+def _guard_module():
+    """把 wb-device/decky_auto.py 当模块加载，复用它的回滚点策略。
+
+    为什么要复用：回滚点「只留 1 份、优先更老版本」的规则必须有唯一实现。
+    以前这里和 _gc 各自一套，结果互相打架 —— 这边重建「与当前文件相同的副本」，
+    _gc 那边按「同名即重复」又删掉，每次插件加载都白写 33MB。
+    模块顶层只有常量和函数定义，导入不会执行 tick（tick 在 __main__ 里）。
+    """
+    p = HOME / "wb-device" / "decky_auto.py"
+    if not p.is_file():
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("wb_decky_auto", str(p))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("workbuddy guard module load failed: %r", exc)
+        return None
+
+
 def _decky_snapshot():
     """插件每次被 Decky 加载时，顺手给当前 loader 存一份回滚点。
 
@@ -93,11 +150,25 @@ def _decky_snapshot():
             return
         if not cur.startswith("v"):
             cur = "v" + cur
-        src = svc / "PluginLoader"
-        dst = svc / ("PluginLoader.%s.bak" % cur)
-        if src.is_file() and not (dst.is_file() and dst.stat().st_size == src.stat().st_size):
-            shutil.copy2(src, dst)
-            logger.warning("workbuddy decky snapshot: %s -> %s", src.name, dst.name)
+        # 这个函数在 web 端是**每个请求**都会被跑一遍的（inbox_handler 用
+        # spec_from_file_location + exec_module 重新加载本文件）。版本没变就直接
+        # 返回，别每次都去扫 services 目录、读写历史文件。
+        _stamp = (Path.home() / ".local" / "share" / "workbuddy-decky"
+                  / ".snapshot-stamp")
+        try:
+            if _stamp.read_text(encoding="utf-8").strip() == cur:
+                return
+        except OSError:
+            pass
+        # 回滚点只留 1 份（一个 loader 33MB，不是每个版本都存完整镜像），
+        # 策略在 wb-device/decky_auto.py 里，这里直接复用。
+        mod = _guard_module()
+        if mod is not None:
+            r = mod.take_snapshot(cur)
+            if r == "created":
+                logger.warning("workbuddy decky snapshot: created %s", cur)
+            elif r == "have-older":
+                logger.warning("workbuddy decky snapshot: %s 已有更老的回滚点，跳过", cur)
         hist_p = Path.home() / ".local" / "share" / "workbuddy-decky" / "decky-history.json"
         try:
             hist = json.loads(hist_p.read_text(encoding="utf-8"))
@@ -110,6 +181,11 @@ def _decky_snapshot():
             hist_p.parent.mkdir(parents=True, exist_ok=True)
             hist_p.write_text(json.dumps(hist[-40:], ensure_ascii=False, indent=1),
                               encoding="utf-8")
+        try:
+            _stamp.parent.mkdir(parents=True, exist_ok=True)
+            _stamp.write_text(cur, encoding="utf-8")
+        except OSError:
+            pass
     except Exception:  # noqa: BLE001
         pass
 
@@ -120,6 +196,180 @@ PLUGIN_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = PLUGIN_DIR.parent.parent / "settings" / "workbuddy" / "settings.json"
 
 _decky_snapshot()
+
+# ─────────────── 资源回收：插件自己产生的备份 / 临时文件 ───────────────
+# 2026-12-01：这些目录原来只写不删，实测攒成
+#   ~/.local/share/workbuddy-decky/backups  132MB（FrameWing 三份 39MB）
+#   ~/.local/share/workbuddy-decky/tmp       40MB（每次 decky-backup 留一份）
+#   ~/homebrew/services/PluginLoader.*.bak   34MB（与当前 loader 同大小，纯重复）
+#   ~/WorkBuddy-inbox                        44MB
+#   ~/homebrew/settings/workbuddy/backup    1.2MB（14 份）
+# 现在每个目录都有上限，插件加载时清一次；面板也能调 storage_clean() 手动清。
+STATE_DIR = HOME / ".local" / "share" / "workbuddy-decky"
+BACKUP_DIR = SETTINGS_PATH.parent / "backup"
+INBOX_DIR = HOME / "WorkBuddy-inbox"
+SERVICES_DIR = HOME / "homebrew" / "services"
+GC_STAMP = STATE_DIR / ".gc-stamp"
+
+
+def _path_size(p):
+    """文件或目录的字节数（算不出来就当 0）。"""
+    try:
+        if p.is_file():
+            return p.stat().st_size
+        total = 0
+        for root, _dirs, files in os.walk(p):
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                except OSError:
+                    pass
+        return total
+    except OSError:
+        return 0
+
+
+def _drop(p):
+    """删文件/目录，返回释放的字节数。删不掉就返回 0，绝不抛。"""
+    n = _path_size(p)
+    try:
+        if p.is_dir() and not p.is_symlink():
+            import shutil as _sh
+            _sh.rmtree(p, ignore_errors=True)
+        else:
+            p.unlink()
+    except OSError:
+        return 0
+    return n
+
+
+def _same_file(a, b):
+    """两个文件内容是否完全相同（先比大小，再分块比内容）。"""
+    try:
+        if a.stat().st_size != b.stat().st_size:
+            return False
+        with a.open("rb") as fa, b.open("rb") as fb:
+            while True:
+                x = fa.read(1 << 20)
+                y = fb.read(1 << 20)
+                if x != y:
+                    return False
+                if not x:
+                    return True
+    except OSError:
+        return False
+
+
+def _by_mtime(items):
+    def key(p):
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0
+    return sorted(items, key=key, reverse=True)
+
+
+def _prune_children(parent, keep=2, pattern="*"):
+    """只保留最新的 keep 个，其余删掉。返回 (释放字节, 名单)。"""
+    freed, removed = 0, []
+    try:
+        if not parent.is_dir():
+            return 0, removed
+        for x in _by_mtime(list(parent.glob(pattern)))[keep:]:
+            n = _drop(x)
+            if n:
+                freed += n
+                removed.append(x.name)
+    except OSError:
+        pass
+    return freed, removed
+
+
+def storage_report():
+    """各目录当前占用（不删任何东西），给面板看。"""
+    return {
+        "total": sum(_path_size(d) for d in
+                     (STATE_DIR / "backups", STATE_DIR / "tmp", BACKUP_DIR,
+                      INBOX_DIR, PLUGIN_DIR)),
+        "backups": _path_size(STATE_DIR / "backups"),
+        "tmp": _path_size(STATE_DIR / "tmp"),
+        "settingsBackup": _path_size(BACKUP_DIR),
+        "inbox": _path_size(INBOX_DIR),
+        "jobs": _path_size(STATE_DIR / "jobs"),
+    }
+
+
+def _gc():
+    """清一次，返回 {'bytes': 释放字节, 'items': [...]}。"""
+    freed, items = 0, []
+
+    def take(n, tags):
+        nonlocal freed
+        freed += n
+        items.extend(tags)
+
+    # 回滚点：只留最新 1 份（FrameWing 一份 39MB，多留几份就是几十兆白占）
+    n, r = _prune_children(STATE_DIR / "backups", keep=1)
+    take(n, ["backups/" + x for x in r])
+    n, r = _prune_children(STATE_DIR / "tmp", keep=1)
+    take(n, ["tmp/" + x for x in r])
+    n, r = _prune_children(BACKUP_DIR, keep=2)
+    take(n, ["settings-backup/" + x for x in r])
+    # 以前只认 [0-9]* 的时间戳目录，非时间戳命名的上传目录（如 umx1zx5oxsand）
+    # 永远匹配不到，攒成孤儿再也没人清。现在全部纳入「只留最近 3 个」的规则。
+    n, r = _prune_children(INBOX_DIR, keep=3)
+    take(n, ["inbox/" + x for x in r])
+    n, r = _prune_children(STATE_DIR / "jobs", keep=20, pattern="*.json")
+    take(n, ["jobs/" + x for x in r])
+    n, r = _prune_children(PLUGIN_DIR, keep=1, pattern="*.bak-*")
+    take(n, ["plugin/" + x for x in r])
+
+    # Decky 回滚点：和 _decky_snapshot 共用同一套策略（只留 1 份）。
+    # 优先「比当前更老」的 —— 那才是真能回滚的目标；比当前更新的预发布包
+    # （ver_key >= cur）回滚逻辑根本不会选，留着纯占地方，一并清掉。
+    try:
+        before = sum(_path_size(x) for x in SERVICES_DIR.glob("PluginLoader*.bak"))
+        mod = _guard_module()
+        if mod is not None:
+            try:
+                cur_ver = (SERVICES_DIR / ".loader.version").read_text(encoding="utf-8").strip()
+            except OSError:
+                cur_ver = ""
+            if cur_ver and not cur_ver.startswith("v"):
+                cur_ver = "v" + cur_ver
+            if cur_ver:
+                mod.prune(cur_ver)
+        after = sum(_path_size(x) for x in SERVICES_DIR.glob("PluginLoader*.bak"))
+        if before > after:
+            take(before - after, ["services/loader-bak"])
+    except OSError:
+        pass
+
+    return {"bytes": freed, "items": items}
+
+
+def _gc_throttled(min_hours=6):
+    """同一个 import 会话里别反复扫盘：6 小时内只清一次（web 端每次请求都会 import 本文件）。"""
+    try:
+        if GC_STAMP.is_file() and time.time() - GC_STAMP.stat().st_mtime < min_hours * 3600:
+            return None
+    except OSError:
+        pass
+    out = _gc()
+    try:
+        GC_STAMP.parent.mkdir(parents=True, exist_ok=True)
+        GC_STAMP.write_text(str(int(time.time())), encoding="utf-8")
+    except OSError:
+        pass
+    return out
+
+
+if not os.environ.get("WB_SKIP_GC"):
+    try:
+        _gc_throttled()
+    except Exception:  # noqa: BLE001
+        pass
+
 
 DEFAULT_SYSTEM = (
     "你现在运行在掌机游戏模式的侧边面板里，屏幕很小。"
@@ -653,6 +903,8 @@ ACTION_CMDS = (
     ("auto-update", "看系统镜像自动更新状态（是否开启/下次检查/有无待重启的新版）"),
     ("clean-inbox", "清空已收取的收件"),
     ("net-status", "网络通道状态"),
+    ("kb-search", "查本机经验库（掌机已知问题/处置命令）；arg=现象关键词"),
+    ("kb-run", "执行经验里的低风险自动步骤；arg=经验id"),
     ("net-direct", "切到「其他」通道（装包联网异常时）"),
     ("net-rule", "切回「对话」通道"),
 )
@@ -723,8 +975,11 @@ def _h(size):
     return "%d B" % size
 
 
-def library_sync(limit=12):
-    """本机下载目录 + 每个网盘存储的顶层条目。返回结构化数据，供模型和前端共用。"""
+def library_sync(limit=12, start=True):
+    """本机下载目录 + 每个网盘存储的顶层条目。返回结构化数据，供模型和前端共用。
+
+    start=False 时不会拉起 OpenList 服务（只读已在跑的那份）。
+    """
     limit = max(1, min(int(limit or 12), 40))
     out = {"ok": True, "downloads": [], "disks": [], "openlist": False}
 
@@ -739,7 +994,8 @@ def library_sync(limit=12):
     except OSError:
         pass
 
-    if not _ol_start():
+    ok = _ol_start() if start else _ol_ready()
+    if not ok:
         return out
     out["openlist"] = True
     try:
@@ -761,9 +1017,24 @@ def library_sync(limit=12):
     return out
 
 
+# 2026-12-01：只有用户真的问到网盘时，才去拉起 OpenList（常驻 24MB）。
+# 平时不拉，省内存；问到的时候照样能用。
+_OL_WANT = False
+
+
+def _ol_want_for(text):
+    """这句里有没有在问网盘相关的东西。"""
+    return bool(re.search(r"网盘|云盘|openlist|alist|115|阿里云盘|夸克|百度网盘", str(text or ""), re.I))
+
+
 def library_context():
-    """把下载和网盘压缩成短文本塞进系统提示，模型才知道用户手上有哪些文件。"""
-    d = library_sync()
+    """把下载和网盘压缩成短文本塞进系统提示，模型才知道用户手上有哪些文件。
+
+    2026-12-01：这里不再顺手拉起 OpenList。它是个常驻 Go 服务（实测 24MB），
+    原来每轮对话都会 `_ol_start()`，一旦起来就再也不退出。
+    现在只在服务已经在跑时读它，没跑就只报本机下载目录。
+    """
+    d = library_sync(start=_OL_WANT)
     if not d.get("downloads") and not d.get("disks"):
         return ""
     lines = ["## 掌机上的文件（只读快照，供你回答问题时参考）"]
@@ -966,8 +1237,8 @@ def extract_actions(text):
 
 
 CHAT_LOG = Path.home() / ".local/share/workbuddy-decky/chat.jsonl"
-CHAT_KEEP = 500
-CHAT_SHOW = 200
+CHAT_KEEP = 200      # 2026-12-01: 500/200 -> 200/120，读的时候也少搬一倍数据
+CHAT_SHOW = 120
 
 
 def _chat_trim():
@@ -1213,6 +1484,74 @@ def auto_update_sync():
     return _install_release_sync(rel)
 
 
+KB_PATH = Path(__file__).parent / "kb" / "armada.json"
+_KB = {"mtime": 0.0, "entries": None}
+
+
+def _kb_load():
+    """读取本机经验库（文件改了自动重载）。"""
+    try:
+        m = KB_PATH.stat().st_mtime
+    except OSError:
+        return []
+    if _KB["entries"] is None or _KB["mtime"] != m:
+        try:
+            _KB["entries"] = json.loads(KB_PATH.read_text(encoding="utf-8")).get("entries", [])
+            _KB["mtime"] = m
+        except Exception:
+            return []
+    return _KB["entries"]
+
+
+def _kb_score(entry, q):
+    q = (q or "").lower().strip()
+    if not q:
+        return 0
+    score = 0
+    for k in entry.get("keywords", []):
+        kl = (k or "").lower()
+        if kl and (kl in q or q in kl):
+            score += 10
+    for w in q.split():
+        if w and w in entry.get("title", "").lower():
+            score += 5
+        if w and w in entry.get("symptom", "").lower():
+            score += 3
+    return score
+
+
+def kb_list_sync():
+    return {"ok": True, "items": [{"id": e.get("id"), "title": e.get("title")} for e in _kb_load()]}
+
+
+def kb_search_sync(query, limit=3):
+    ents = _kb_load()
+    ranked = sorted(((_kb_score(e, query), e) for e in ents), key=lambda x: -x[0])
+    hits = [e for sc, e in ranked if sc > 0][: int(limit)]
+    return {"ok": True, "items": hits, "total": len(ents), "query": query}
+
+
+def kb_run_sync(eid):
+    """只执行 risk=low 且 auto=true 的步骤，其余标为需人工。"""
+    for e in _kb_load():
+        if e.get("id") != eid:
+            continue
+        outs = []
+        for st in e.get("steps", []):
+            cmd = st.get("cmd", "")
+            if st.get("risk") != "low" or not st.get("auto"):
+                outs.append("需人工：" + cmd[:80])
+                continue
+            try:
+                p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=60)
+                body = (p.stdout or p.stderr or "").strip()[:300]
+                outs.append(("✅ " if p.returncode == 0 else "❌ ") + cmd[:70] + ("\n" + body if body else ""))
+            except Exception as exc:  # noqa: BLE001
+                outs.append("❌ %s → %s" % (cmd[:60], exc))
+        return {"ok": True, "message": "【%s】\n%s" % (e.get("title", eid), "\n".join(outs))}
+    return {"ok": False, "error": "没有这条经验：%s" % eid}
+
+
 class Plugin:
     async def chat_append(self, role, text):
         """追加一条对话到本地记录（role: user / assistant）。"""
@@ -1252,10 +1591,12 @@ class Plugin:
 
     async def chat(self, messages):
         # ---- 本地快路径：这些不需要绕模型，避免"口头答应却没执行"
+        global _OL_WANT
         try:
             _last = ""
             if messages:
                 _last = str(messages[-1].get("content", ""))
+            _OL_WANT = _ol_want_for(_last)   # 问到网盘才拉起 OpenList
             _m = re.search(r"(?:卸载|删除|移除)\s*([A-Za-z0-9_.\-]{2,64})\s*(?:插件)?", _last)
             if _m:
                 _r = await asyncio.to_thread(host_exec_sync, "uninstall", _m.group(1))
@@ -1308,6 +1649,23 @@ class Plugin:
                 return res
 
             for a in acts:
+                if str(a["cmd"]).startswith("kb-"):
+                    if a["cmd"] == "kb-search":
+                        _k = await asyncio.to_thread(kb_search_sync, str(a.get("arg") or ""), 3)
+                        _items = _k.get("items") or []
+                        _txt = []
+                        for _e in _items:
+                            _txt.append("· %s｜原因：%s" % (_e.get("title"), _e.get("cause", "")))
+                            for _st in _e.get("steps", [])[:3]:
+                                _tag = "可自动" if (_st.get("risk") == "low" and _st.get("auto")) else "需人工"
+                                _txt.append("  [%s] %s" % (_tag, _st.get("cmd", "")))
+                            _txt.append("  id=%s" % _e.get("id"))
+                        r = {"ok": True, "message": ("\n".join(_txt) if _txt
+                                                     else "经验库无匹配（共 %d 条）" % _k.get("total", 0))}
+                    else:
+                        r = await asyncio.to_thread(kb_run_sync, str(a.get("arg") or ""))
+                    results.append({"cmd": a["cmd"], "arg": a.get("arg", ""), "result": r})
+                    continue
                 r = await asyncio.to_thread(host_exec_sync, a["cmd"], a.get("arg", ""))
                 results.append({"cmd": a["cmd"], "arg": a.get("arg", ""), "result": r})
 
@@ -1332,6 +1690,21 @@ class Plugin:
                                       or rr.get("error") or "完成"))
         return {"ok": True, "content": (clean + "\n\n" if clean else "") + "\n".join(lines),
                 "actions": results}
+
+    async def kb_list(self):
+        return await asyncio.to_thread(kb_list_sync)
+
+    async def kb_search(self, query=""):
+        return await asyncio.to_thread(kb_search_sync, query)
+
+    async def kb_get(self, eid=""):
+        for e in _kb_load():
+            if e.get("id") == eid:
+                return {"ok": True, "item": e}
+        return {"ok": False, "error": "没有这条经验"}
+
+    async def kb_run(self, eid=""):
+        return await asyncio.to_thread(kb_run_sync, eid)
 
     async def check_update(self):
         """对比 GitHub 最新 release 与本地版本。"""
@@ -1446,6 +1819,14 @@ class Plugin:
                           "text": it["text"]}
                 break
         return {"ok": True, "items": items, "pinned": pinned}
+
+    async def storage_report(self):
+        """各目录占用（不删东西）。"""
+        return await asyncio.to_thread(storage_report)
+
+    async def storage_clean(self):
+        """按保留策略清一次，返回释放字节数与清单。"""
+        return await asyncio.to_thread(_gc)
 
     async def _unload(self):
         return True
