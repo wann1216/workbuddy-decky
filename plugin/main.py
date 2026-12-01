@@ -23,23 +23,22 @@ HTTP_TIMEOUT = 30
 # 这里统一用「不校验证书」的上下文，并且准备一份绕过代理的备用 opener。
 # 2026-12-01 省内存：SSL 上下文和两个 opener 改成「第一次真要联网才建」。
 # 原来在 import 时就建好，闲时一直占着；面板不开、不发请求时这份内存纯浪费。
-_SSL_CTX = None
-_OPENER = None
-_OPENER_NO_PROXY = None
+# 注意：这里存的是「真实 opener」，与下面 _LazyOpener 包装用的全局名必须分开，
+# 否则 _openers() 会把懒加载包装器当成果真实现返回，open() 无限递归。
+_REAL = [None, None]      # [直连, 绕过代理]
 
 
 def _openers():
-    """按需创建 opener。返回 (直连, 绕过代理)。"""
-    global _SSL_CTX, _OPENER, _OPENER_NO_PROXY
-    if _OPENER is None:
-        _SSL_CTX = ssl._create_unverified_context()
-        _OPENER = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=_SSL_CTX))
-        _OPENER_NO_PROXY = urllib.request.build_opener(
+    """按需创建真实 opener。返回 (直连, 绕过代理)。"""
+    if _REAL[0] is None:
+        ctx = ssl._create_unverified_context()
+        _REAL[0] = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ctx))
+        _REAL[1] = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
-            urllib.request.HTTPSHandler(context=_SSL_CTX),
+            urllib.request.HTTPSHandler(context=ctx),
         )
-    return _OPENER, _OPENER_NO_PROXY
+    return _REAL[0], _REAL[1]
 
 
 class _LazyOpener:
