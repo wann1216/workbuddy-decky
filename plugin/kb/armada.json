@@ -390,6 +390,47 @@
         }
       ],
       "verify": "inbox_info_sync() 返回 ok=True 即修复；否则按栈里的具体异常改代码"
+    },
+    {
+      "id": "vela-npu-dsp",
+      "title": "Vela NPU 系统包装不上（no dsp partition）",
+      "keywords": [
+        "vela",
+        "npu",
+        "dsp",
+        "分区",
+        "系统文件包",
+        "伪镜像",
+        "install-vela-npu"
+      ],
+      "symptom": "装 Vela NPU 系统包时第 2 步失败：Vela NPU: FAILED - no dsp partition /dev/disk/by-partlabel/dsp_a",
+      "cause": "ArmadaOS 没有 dsp_a 分区标签，而安装器要从 dsp 分区读 3 个 DSP 文件；但这 3 个文件本机在 /usr/lib/rfsa/adsp 里已经有了",
+      "steps": [
+        {
+          "cmd": "ls /usr/lib/rfsa/adsp/{fastrpc_shell_unsigned_3,libc++.so.1,libc++abi.so.1}",
+          "risk": "low",
+          "auto": false,
+          "note": "确认三件套在不在"
+        },
+        {
+          "cmd": "dd if=/dev/zero of=/tmp/dsp.img bs=1M count=32 status=none; mkfs.ext4 -F -q /tmp/dsp.img",
+          "risk": "low",
+          "auto": false
+        },
+        {
+          "cmd": "mkdir -p /tmp/dspmnt; sudo mount -o loop /tmp/dsp.img /tmp/dspmnt; sudo mkdir -p /tmp/dspmnt/cdsp; sudo cp /usr/lib/rfsa/adsp/{fastrpc_shell_unsigned_3,libc++.so.1,libc++abi.so.1} /tmp/dspmnt/cdsp/; sudo umount /tmp/dspmnt",
+          "risk": "medium",
+          "auto": false,
+          "note": "拼伪 dsp 镜像"
+        },
+        {
+          "cmd": "VELA_NPU_PART=/tmp/dsp.img bash install-vela-npu.sh --force",
+          "risk": "medium",
+          "auto": false,
+          "note": "用伪镜像跑安装器；--force 用于绕过 VERSION_ID 检查"
+        }
+      ],
+      "verify": "安装器输出 'Vela NPU: OK - all NPU graphs checked work'，面板显示 on the NPU；/var/lib/extensions/armada-vela-npu.raw ≈ 145MB"
     }
   ]
 }
