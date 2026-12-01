@@ -1,6 +1,6 @@
 # 掌机经验库（Armada OS / AYN Odin 2 Portal）
 
-> 来源：AYN Odin 2 Portal / Armada OS 7.2.6 / aarch64 ｜ 更新：2026-12-01 ｜ 共 12 条
+> 来源：AYN Odin 2 Portal / Armada OS 7.2.6 / aarch64 ｜ 更新：2026-12-01 ｜ 共 13 条
 >
 > 插件内以 `kb/armada.json` 加载；对话里命中关键词会直接给出成因与处置命令，低风险步骤可自动执行。
 
@@ -18,6 +18,7 @@
 | `sudo-whitelist` | 免密 sudo 可用命令清单 |
 | `wiliwili-launch` | wiliwili 启动脚本为什么要建 /tmp 软链 |
 | `service-user-env` | SSH 里 systemctl --user 无效 |
+| `false-service-down` | 面板说「服务未运行」，但服务其实是 active |
 
 ## Decky 插件安装/卸载失败：Permission denied
 
@@ -29,7 +30,7 @@
 ```bash
 # [可自动] 该命令在 sudoers 白名单里免密
 sudo -n chown -R armada:armada /var/home/armada/homebrew/plugins
-# [需人工] 
+# [需人工]
 ls -ld /var/home/armada/homebrew/plugins/*
 ```
 
@@ -43,9 +44,9 @@ ls -ld /var/home/armada/homebrew/plugins/*
 
 **处置**：
 ```bash
-# [需人工] 
+# [需人工]
 rm -rf ~/homebrew/'settings/<name>' ~/homebrew/'data/<name>' ~/homebrew/'logs/<name>'
-# [需人工] 
+# [需人工]
 sudo systemctl restart plugin_loader.service
 # [需人工] CEF 缓存只能靠重启 Steam 清
 steam -shutdown && (systemd-run --user --setenv=DISPLAY=:0 steam &)
@@ -63,9 +64,9 @@ steam -shutdown && (systemd-run --user --setenv=DISPLAY=:0 steam &)
 ```bash
 # [需人工] 确认方法真的在设备上的文件里
 grep -c 'async def <method>' /var/home/armada/homebrew/plugins/workbuddy/main.py
-# [需人工] 
+# [需人工]
 sudo systemctl restart plugin_loader.service
-# [需人工] 
+# [需人工]
 journalctl -u plugin_loader.service --since '-3 min' | grep -A6 Traceback
 ```
 
@@ -81,11 +82,11 @@ journalctl -u plugin_loader.service --since '-3 min' | grep -A6 Traceback
 ```bash
 # [需人工] 读出该条目的 grid 值
 python3 /tmp/vdf_dump.py | grep -A3 '<AppName>'
-# [需人工] 
+# [需人工]
 cp 图 ~/.local/share/Steam/userdata/<uid>/config/grid/<grid>_header.png
-# [需人工] 
+# [需人工]
 cp 图 ~/.local/share/Steam/appcache/librarycache/<grid>_header.png
-# [需人工] 
+# [需人工]
 steam -shutdown && (systemd-run --user --setenv=DISPLAY=:0 steam &)
 ```
 
@@ -101,7 +102,7 @@ steam -shutdown && (systemd-run --user --setenv=DISPLAY=:0 steam &)
 ```bash
 # [需人工] 看该条目的 Exe 是否指向正确脚本
 python3 /tmp/vdf_dump.py | grep -B1 -A2 '<AppName>'
-# [可自动] 
+# [可自动]
 改前先备份：cp shortcuts.vdf shortcuts.vdf.bak-$(date +%H%M)
 ```
 
@@ -117,7 +118,7 @@ python3 /tmp/vdf_dump.py | grep -B1 -A2 '<AppName>'
 ```bash
 # [需人工] 先备份再清；清空后所有游戏封面会重新下载几分钟
 mv ~/.local/share/Steam/appcache/librarycache /tmp/librarycache.bak-$(date +%H%M)
-# [可自动] 
+# [可自动]
 mkdir -p ~/.local/share/Steam/appcache/librarycache
 ```
 
@@ -131,7 +132,7 @@ mkdir -p ~/.local/share/Steam/appcache/librarycache
 
 **处置**：
 ```bash
-# [需人工] 
+# [需人工]
 cat /sys/class/leds/power-led/trigger /sys/class/leds/power-led/brightness
 # [可自动] 暗橙 45/511
 sudo tee /sys/class/leds/power-led/trigger <<< none; echo '140 46 0' | sudo tee /sys/class/leds/power-led/multi_intensity; echo 45 | sudo tee /sys/class/leds/power-led/brightness
@@ -167,9 +168,9 @@ curl -s 'http://192.168.31.239:8790/i/<token>/wake'
 
 **处置**：
 ```bash
-# [可自动] 
+# [可自动]
 mkdir -p ~/.local/bin && cp 脚本 ~/.local/bin/ && chmod 755 ~/.local/bin/脚本
-# [需人工] 
+# [需人工]
 sudo sed -i 's#/usr/local/bin/#/var/home/armada/.local/bin/#' /etc/systemd/system/<unit>.service
 ```
 
@@ -197,7 +198,7 @@ sudo -n -l
 
 **处置**：
 ```bash
-# [可自动] 
+# [可自动]
 ln -sfn ~/.local/opt/wiliwili /tmp/wiliwili && LD_LIBRARY_PATH=~/.local/opt/wiliwili/lib:/ exec ~/.local/opt/wiliwili/bin/wiliwili
 ```
 
@@ -211,8 +212,28 @@ ln -sfn ~/.local/opt/wiliwili /tmp/wiliwili && LD_LIBRARY_PATH=~/.local/opt/wili
 
 **处置**：
 ```bash
-# [可自动] 
+# [可自动]
 export XDG_RUNTIME_DIR=/run/user/$(id -u) && systemctl --user restart <unit>
 ```
 
 **验证**：服务状态变为 active
+
+## 面板说「服务未运行」，但服务其实是 active
+
+**现象**：插件面板显示「收件箱服务未运行」，但 systemctl 显示 active、端口也在监听
+
+**成因**：报错的是调用方自己的代码，不是服务。典型：opener 懒加载把包装器当真实实现返回，open() 自调用形成 RecursionError，所有网络请求抛异常，被面板误判成服务挂了
+
+**处置**：
+```bash
+# [需人工] 先确认服务与端口是否真的在
+systemctl is-active wb-inbox.service; ss -ltnp | grep 8790
+# [可自动] 直接打服务，通就说明不是服务的问题
+curl -s --max-time 6 http://127.0.0.1:8790/healthz
+# [需人工] 直接调插件函数，看栈：RecursionError/AttributeError 都在这一层暴露
+cd /var/home/armada/homebrew/plugins/workbuddy && python3 -c "import importlib.util;spec=importlib.util.spec_from_file_location('m','main.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);print(m.inbox_info_sync())"
+# [需人工]
+journalctl -u plugin_loader.service --since '-3 min' | grep -B2 -A8 'RecursionError\|Traceback' | tail -30
+```
+
+**验证**：inbox_info_sync() 返回 ok=True 即修复；否则按栈里的具体异常改代码
