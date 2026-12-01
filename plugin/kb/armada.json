@@ -1,0 +1,156 @@
+{
+  "meta": {
+    "device": "AYN Odin 2 Portal / Armada OS 7.2.6 / aarch64",
+    "updated": "2026-12-01",
+    "notes": "每条含现象关键词、成因、处置命令与风险等级；risk=low 且 auto=true 的步骤可由插件直接执行。"
+  },
+  "entries": [
+    {
+      "id": "decky-plugin-perm",
+      "title": "Decky 插件安装/卸载失败：Permission denied",
+      "keywords": ["权限", "permission", "denied", "errno 13", "安装失败", "卸载失败", "插件目录"],
+      "symptom": "安装或卸载插件时报 [Errno 13] Permission denied: /var/home/armada/homebrew/plugins/<name>",
+      "cause": "Decky 每次重启 plugin_loader 都会把 ~/homebrew/plugins 属主改回 root:root，用户态无法 move/删除",
+      "steps": [
+        {"cmd": "sudo -n chown -R armada:armada /var/home/armada/homebrew/plugins", "risk": "low", "auto": true, "note": "该命令在 sudoers 白名单里免密"},
+        {"cmd": "ls -ld /var/home/armada/homebrew/plugins/*", "risk": "low", "auto": false}
+      ],
+      "verify": "属主变为 armada:armada 后重试安装/卸载即可成功"
+    },
+    {
+      "id": "decky-plugin-list-stale",
+      "title": "插件已删但 Decky 列表仍显示（带感叹号）",
+      "keywords": ["列表", "还在", "删不掉", "灰色", "感叹号", "残留", "幽灵插件"],
+      "symptom": "插件目录已不存在，Decky 面板里仍显示该插件，图标带 ! 标记",
+      "cause": "Decky 还残留 settings/data/logs 同名目录；且 Steam 的 CEF 页面缓存了插件列表",
+      "steps": [
+        {"cmd": "rm -rf ~/homebrew/'settings/<name>' ~/homebrew/'data/<name>' ~/homebrew/'logs/<name>'", "risk": "medium", "auto": false},
+        {"cmd": "sudo systemctl restart plugin_loader.service", "risk": "medium", "auto": false},
+        {"cmd": "steam -shutdown && (systemd-run --user --setenv=DISPLAY=:0 steam &)", "risk": "medium", "auto": false, "note": "CEF 缓存只能靠重启 Steam 清"}
+      ],
+      "verify": "重启后列表不再出现该插件"
+    },
+    {
+      "id": "decky-method-missing",
+      "title": "前端报 'Plugin' object has no attribute 'xxx'",
+      "keywords": ["has no attribute", "python exception", "方法不存在", "callable", "接口报错"],
+      "symptom": "面板点按钮后提示 Python Exception；日志里是 'Plugin' object has no attribute '<method>'",
+      "cause": "改了 main.py 但没落到插件目录，或没重启 plugin_loader；前端调的是新方法，后端仍是旧模块",
+      "steps": [
+        {"cmd": "grep -c 'async def <method>' /var/home/armada/homebrew/plugins/workbuddy/main.py", "risk": "low", "auto": false, "note": "确认方法真的在设备上的文件里"},
+        {"cmd": "sudo systemctl restart plugin_loader.service", "risk": "medium", "auto": false},
+        {"cmd": "journalctl -u plugin_loader.service --since '-3 min' | grep -A6 Traceback", "risk": "low", "auto": false}
+      ],
+      "verify": "重启后按钮不再报错"
+    },
+    {
+      "id": "steam-grid-art",
+      "title": "Steam 封面/图标写了不生效",
+      "keywords": ["封面", "图标", "不生效", "空白", "grid", "librarycache", "shortcuts.vdf"],
+      "symptom": "改了 config/grid 里的图，Steam 里毫无变化或显示纯色渐变",
+      "cause": "文件名必须用 shortcuts.vdf 的 grid 字段（64 位整数），不是 appid；且要同时写 config/grid 与 appcache/librarycache",
+      "steps": [
+        {"cmd": "python3 /tmp/vdf_dump.py | grep -A3 '<AppName>'", "risk": "low", "auto": false, "note": "读出该条目的 grid 值"},
+        {"cmd": "cp 图 ~/.local/share/Steam/userdata/<uid>/config/grid/<grid>_header.png", "risk": "low", "auto": false},
+        {"cmd": "cp 图 ~/.local/share/Steam/appcache/librarycache/<grid>_header.png", "risk": "low", "auto": false},
+        {"cmd": "steam -shutdown && (systemd-run --user --setenv=DISPLAY=:0 steam &)", "risk": "medium", "auto": false}
+      ],
+      "verify": "重启 Steam 后首页卡片显示新图；详情页横幅用 _hero，首页卡片用 _header"
+    },
+    {
+      "id": "steam-shortcut-wrong-exe",
+      "title": "Steam 快捷方式点开变成另一个程序",
+      "keywords": ["点开错", "打开成", "快捷方式", "exe", "启动错程序"],
+      "symptom": "点 A 游戏却启动了 B 程序",
+      "cause": "shortcuts.vdf 里该条目的 Exe 被改错（批量字符串替换容易误伤）",
+      "steps": [
+        {"cmd": "python3 /tmp/vdf_dump.py | grep -B1 -A2 '<AppName>'", "risk": "low", "auto": false, "note": "看该条目的 Exe 是否指向正确脚本"},
+        {"cmd": "改前先备份：cp shortcuts.vdf shortcuts.vdf.bak-$(date +%H%M)", "risk": "low", "auto": true}
+      ],
+      "verify": "改回正确 Exe 并重启 Steam"
+    },
+    {
+      "id": "steam-cache-clear",
+      "title": "Steam 封面缓存顽固，改图无效",
+      "keywords": ["缓存", "清理", "重建", "封面不更新"],
+      "symptom": "反复改图、重启 Steam 后仍显示旧图或空白",
+      "cause": "appcache/librarycache 里有旧的渲染缓存",
+      "steps": [
+        {"cmd": "mv ~/.local/share/Steam/appcache/librarycache /tmp/librarycache.bak-$(date +%H%M)", "risk": "medium", "auto": false, "note": "先备份再清；清空后所有游戏封面会重新下载几分钟"},
+        {"cmd": "mkdir -p ~/.local/share/Steam/appcache/librarycache", "risk": "low", "auto": true}
+      ],
+      "verify": "重启 Steam 后缓存重建"
+    },
+    {
+      "id": "charge-led",
+      "title": "充电指示灯：延迟点亮或过亮",
+      "keywords": ["充电灯", "指示灯", "不亮", "太亮", "led", "power-led"],
+      "symptom": "插上电要等几秒才亮；或亮度过高刺眼",
+      "cause": "power-led 的 trigger 被重置为 none，靠用户态轮询；内核 trigger 会把亮度拉到 255",
+      "steps": [
+        {"cmd": "cat /sys/class/leds/power-led/trigger /sys/class/leds/power-led/brightness", "risk": "low", "auto": false},
+        {"cmd": "sudo tee /sys/class/leds/power-led/trigger <<< none; echo '140 46 0' | sudo tee /sys/class/leds/power-led/multi_intensity; echo 45 | sudo tee /sys/class/leds/power-led/brightness", "risk": "low", "auto": true, "note": "暗橙 45/511"},
+        {"cmd": "systemctl is-active charge-led.service", "risk": "low", "auto": false, "note": "事件驱动守护，闲置零 CPU"}
+      ],
+      "verify": "插拔充电线，0.5 秒内点亮"
+    },
+    {
+      "id": "large-upload",
+      "title": "手机上传大文件失败（超过 20MB）",
+      "keywords": ["上传", "20mb", "大文件", "失败", "load failed", "cors"],
+      "symptom": "手机页面选大文件上传报错或一直失败",
+      "cause": "原接口把文件 base64 塞进 JSON，内存受限；跨端口需 CORS",
+      "steps": [
+        {"cmd": "curl -s http://127.0.0.1:8791/health", "risk": "low", "auto": false, "note": "流式上传服务端口"},
+        {"cmd": "systemctl --user status wb-upload", "risk": "low", "auto": false, "note": "按需启动，闲置 10 分钟自退"},
+        {"cmd": "curl -s 'http://192.168.31.239:8790/i/<token>/wake'", "risk": "low", "auto": true, "note": "唤醒上传服务"}
+      ],
+      "verify": "页面显示百分比进度，传完在 ~/WorkBuddy-inbox/<时间戳>/ 下"
+    },
+    {
+      "id": "readonly-usr",
+      "title": "无法写入 /usr/local（只读根）",
+      "keywords": ["只读", "readonly", "usr/local", "no such file", "exec spawning"],
+      "symptom": "安装脚本到 /usr/local/bin 失败；systemd 报 Failed at step EXEC",
+      "cause": "Armada OS 使用 bootc 不可变根，/usr 只读",
+      "steps": [
+        {"cmd": "mkdir -p ~/.local/bin && cp 脚本 ~/.local/bin/ && chmod 755 ~/.local/bin/脚本", "risk": "low", "auto": true},
+        {"cmd": "sudo sed -i 's#/usr/local/bin/#/var/home/armada/.local/bin/#' /etc/systemd/system/<unit>.service", "risk": "medium", "auto": false}
+      ],
+      "verify": "服务 ExecStart 指向用户目录后正常启动"
+    },
+    {
+      "id": "sudo-whitelist",
+      "title": "免密 sudo 可用命令清单",
+      "keywords": ["sudo", "免密", "白名单", "权限"],
+      "symptom": "想用 sudo 但不确定是否需要密码",
+      "cause": "系统预置了 sudoers 白名单",
+      "steps": [
+        {"cmd": "sudo -n -l", "risk": "low", "auto": false, "note": "无密码列出可用命令"}
+      ],
+      "verify": "常见可用：chown -R armada:armada /var/home/armada/homebrew/plugins、systemctl restart/start/stop sddm"
+    },
+    {
+      "id": "wiliwili-launch",
+      "title": "wiliwili 启动脚本为什么要建 /tmp 软链",
+      "keywords": ["wiliwili", "启动", "tmp", "软链", "bilibili"],
+      "symptom": "直接运行 bin/wiliwili 报资源找不到",
+      "cause": "程序内把资源路径编译成了 /tmp/wiliwili",
+      "steps": [
+        {"cmd": "ln -sfn ~/.local/opt/wiliwili /tmp/wiliwili && LD_LIBRARY_PATH=~/.local/opt/wiliwili/lib:/ exec ~/.local/opt/wiliwili/bin/wiliwili", "risk": "low", "auto": true}
+      ],
+      "verify": "启动后能加载界面与字体"
+    },
+    {
+      "id": "service-user-env",
+      "title": "SSH 里 systemctl --user 无效",
+      "keywords": ["systemctl", "user", "xdg", "runtime", "服务起不来"],
+      "symptom": "ssh 会话里 systemctl --user start 报找不到总线，服务实际没起来",
+      "cause": "缺少 XDG_RUNTIME_DIR",
+      "steps": [
+        {"cmd": "export XDG_RUNTIME_DIR=/run/user/$(id -u) && systemctl --user restart <unit>", "risk": "low", "auto": true}
+      ],
+      "verify": "服务状态变为 active"
+    }
+  ]
+}
