@@ -772,3 +772,26 @@ Decky 的滚动由焦点驱动，位移动画会拖慢跟手感。
 
 适用场景：`dnf` 拉镜像报 SSL 错误、`git ls-remote` 无响应、插件自检 DNS 失败——
 这些在 fake-ip TUN 下都是代理节点的问题，切直连即可（实测 dnf 13.8 MiB/s）。
+
+---
+
+## 掌机操作技能（`skills/armada-handheld`）
+
+把在这台掌机上反复用到的操作沉淀成了一份可执行手册，WorkBuddy 会话里提到「掌机 / odin / armada /
+decky 插件」会自动加载，直接照着跑命令，不用重新摸索。
+
+| 内容 | 说明 |
+|---|---|
+| 环境参数 | AYN Odin 2 Portal · Armada OS 7.2.6 · SM8550 / Adreno 740 / NPU v73 · SSH + sudo 方式 |
+| 六个配方 | 传文件（带备份）、Decky 插件安装、插件汉化、Go 编译 + deb 打包、GTK+WebKit 离屏截图、排错顺序 |
+| 12 条坑 | release 直链被墙、空仓库不能用 git data API、插件目录 root 所有、CRLF 脚本、WebKit 缓存、pkill 自杀… |
+| 脚本 | `ssh.sh` / `deploy.sh` / `decky_install.sh` / `shot_webview.py` |
+
+安装成 WorkBuddy 技能：
+
+```bash
+git clone https://github.com/wann1216/workbuddy-decky.git /tmp/wbd
+mkdir -p ~/.workbuddy/skills && cp -r /tmp/wbd/skills/armada-handheld ~/.workbuddy/skills/
+```
+
+入口：`skills/armada-handheld/SKILL.md`。
