@@ -851,6 +851,51 @@
         }
       ],
       "verify": "--list 列出新 ID；selftest 尾行 vk selftest: 0；选择器卡片出现游戏"
+    },
+    {
+      "id": "decky-plugin-create",
+      "title": "从零做一个 Decky 插件（骨架/前端路由/导出约定）",
+      "keywords": [
+        "插件",
+        "开发",
+        "创建",
+        "写插件",
+        "decky",
+        "plugin.json",
+        "index.js",
+        "definePlugin",
+        "callable",
+        "main.py",
+        "面板",
+        "侧边栏",
+        "空白",
+        "调不到",
+        "manifest",
+        "icon"
+      ],
+      "symptom": "想给掌机新加一个 Decky 插件（面板工具类）；或插件面板空白、后端方法调不到、侧边栏不显示",
+      "cause": "骨架 = ~/homebrew/plugins/<folder>/{plugin.json, package.json, main.py, dist/index.js, assets/icon.png}。前端头部必须用 window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(API_VERSION, manifest.name) 拿 callable，manifest.name 必须与 plugin.json 的 name 一致（loader 按 name 路由）；导出 definePlugin(() => ({name, titleView, icon, content}))。后端 main.py 的 class Plugin 里 async 方法名 = callable 名（snake_case）。loader 只在启动时扫描 plugin.json，改文件后必须 systemctl restart plugin_loader",
+      "steps": [
+        {
+          "cmd": "cp -r ~/homebrew/plugins/workbuddy ~/homebrew/plugins/<新名>  # 或照 plugin-manager 样板（workbuddy-decky 仓库 plugin-manager/）",
+          "risk": "low",
+          "auto": false,
+          "note": "样板含后端枚举/开关、Vela 风格 UI、图标生成说明"
+        },
+        {
+          "cmd": "node --check dist/index.js && python3 -m py_compile main.py",
+          "risk": "low",
+          "auto": true,
+          "note": "本机没有 node 时拷回电脑检查；前端组件可用桩件(SP_REACT/SP_JSX/DFL stub)冒烟渲染"
+        },
+        {
+          "cmd": "chown -R armada:armada <插件目录> && systemctl restart plugin_loader",
+          "risk": "low",
+          "auto": false,
+          "note": "plugins 目录 root 属主，装/改都要 sudo chown（重启后 plugin.json 属主变 root 也一样）"
+        }
+      ],
+      "verify": "journalctl -u plugin_loader 出现 Loaded <name>；面板渲染非空白；callable 调用返回后端结果"
     }
   ]
 }

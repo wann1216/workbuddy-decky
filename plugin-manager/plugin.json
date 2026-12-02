@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schemas.deckyframework.dev/plugin.schema.json",
+  "name": "插件管理器",
+  "author": "WorkBuddy",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "utility"
+    ],
+    "description": "一行行列出已安装的插件，开关一键彻底停用/启用，特别重要的黄色标注，底部显示功能介绍",
+    "image": "assets/icon.png"
+  },
+  "version": "1.0.0"
+}
