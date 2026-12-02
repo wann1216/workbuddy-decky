@@ -201,6 +201,7 @@ function PluginIcon({size = 13, color = "#38bdf8"}) {
         viewBox: "0 0 384 512", width: Math.round(size * 384 / 512), height: size,
         fill: color, style: {verticalAlign: "-2px", flexShrink: 0},
         children: SP_JSX.jsx("path", {
+            transform: "translate(192 256) rotate(45) scale(0.62) translate(-192 -256)",
             d: "M320,32a32,32,0,0,0-64,0v96h64Zm48,128H16A16,16,0,0,0,0,176v32a16,16,0,0,0,16,16H32v32A160.07,160.07,0,0,0,160,412.8V512h64V412.8A160.07,160.07,0,0,0,352,256V224h16a16,16,0,0,0,16-16V176A16,16,0,0,0,368,160ZM128,32a32,32,0,0,0-64,0v96h64Z"
         })
     });
