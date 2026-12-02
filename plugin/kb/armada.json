@@ -805,6 +805,52 @@
         }
       ],
       "verify": "停用后 journal 无该插件 Loaded、其后台任务停止（可用心跳文件法）；清单里 enabled=false；启用后 Loaded 回来"
+    },
+    {
+      "id": "banananative-add-game",
+      "title": "BananaNative 增加游戏支持 / 界面与 Steam 美术定制",
+      "keywords": [
+        "banananative",
+        "banana",
+        "游戏",
+        "支持",
+        "时之笛",
+        "塞尔达",
+        "nxhost",
+        "构建",
+        "图标",
+        "美术",
+        "hero",
+        "grid",
+        "steam",
+        "settings.env",
+        "设置",
+        "主题",
+        "白色"
+      ],
+      "symptom": "想让 BananaNative 支持某个游戏（选择器里不认）；或要改它的图标/Steam 库美术/主题/设置界面",
+      "cause": "每游戏支持=dm/games/<titleID>/ profile + 本机构建 nxhost_<ID> 放进 AppDir/usr/bin；游戏名在 dm/games/README.md 的表里。Steam 美术按 appid=crc32(exe+name)|0x80000000 命名 grid/<appid>_{hero,wide,header,icon,logo}.png + <appid>p.png（1920x620/920x430/460x215/512/600x900）；三家参考风格=白底+徽章+粗体名+灰副标题+品牌色线",
+      "steps": [
+        {
+          "cmd": "grep -i '<游戏名>' ~/BananaNative/dm/games/README.md  # 取 title ID",
+          "risk": "low",
+          "auto": true,
+          "note": "无该行=源码不支持，无法凭空加"
+        },
+        {
+          "cmd": "cd ~/BananaNative && linux/build.sh <titleID>  # Docker 交叉编译，约 3 分钟",
+          "risk": "low",
+          "auto": false,
+          "note": "产物 linux/build/<ID>/nxhost_<ID>；拷进 AppDir/usr/bin/ 即生效（--list 可见）"
+        },
+        {
+          "cmd": "DISPLAY=:0 WAYLAND_DISPLAY=gamescope-0 XDG_RUNTIME_DIR=/run/user/1000 ~/Applications/BananaNative.AppImage --selftest <titleID>",
+          "risk": "low",
+          "auto": false,
+          "note": "Vulkan 自测；无显示环境会报 nothing to show，必须带 GUI env"
+        }
+      ],
+      "verify": "--list 列出新 ID；selftest 尾行 vk selftest: 0；选择器卡片出现游戏"
     }
   ]
 }
