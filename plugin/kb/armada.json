@@ -896,6 +896,47 @@
         }
       ],
       "verify": "journalctl -u plugin_loader 出现 Loaded <name>；面板渲染非空白；callable 调用返回后端结果"
+    },
+    {
+      "id": "decky-plugin-order",
+      "title": "固定 Decky 插件排序（loader.json 的 pluginOrder）",
+      "keywords": [
+        "插件",
+        "排序",
+        "顺序",
+        "固定",
+        "乱",
+        "漂",
+        "拖动",
+        "排列",
+        "置顶",
+        "pluginOrder",
+        "loader.json",
+        "decky"
+      ],
+      "symptom": "Decky 插件列表顺序不稳定/想把某个插件固定在最上面/想按自定义顺序排",
+      "cause": "顺序由 ~/homebrew/settings/loader.json 的 pluginOrder（按插件 plugin.json 的 name，不是目录名）控制；没列进去的插件由 loader 随意排、会漂。loader 运行中改文件有被内存旧值写回覆盖的风险（同 localconfig.vdf 坑）→ 必须 stop→写→start",
+      "steps": [
+        {
+          "cmd": "systemctl stop plugin_loader  # 停了再写，防退出写回覆盖",
+          "risk": "medium",
+          "auto": false,
+          "note": "面板/所有插件会短暂消失几秒"
+        },
+        {
+          "cmd": "python3 改 loader.json：pluginOrder = [\"插件名\"...]（全量 10 项，用 name 全名）",
+          "risk": "low",
+          "auto": false,
+          "note": "脚本落 /var/tmp 再 sudo python3 跑（echo pass | sudo -S + heredoc 会把密码喂给 python）"
+        },
+        {
+          "cmd": "systemctl start plugin_loader",
+          "risk": "low",
+          "auto": false,
+          "note": "重启后复查 loader.json 仍是新顺序即稳"
+        }
+      ],
+      "verify": "重开侧边栏插件列表顺序=pluginOrder；文件复查未被覆盖；想再拖拽微调 loader 会自动存回"
     }
   ]
 }
