@@ -10,7 +10,7 @@
 所以这里独立跑一个 tick：
   · 只在 **loader 在跑 + 1337 API 有响应** 时才存快照 —— 保证存下来的都是「确实能跑」的版本；
   · 版本号变了就记一条事件，网页端能看到「什么时候换的版本、之前是哪个」；
-  · 自动清理老快照，保留最近 8 个可用版本，绝不把仅剩的退路删掉。
+  · 只留 1 份回滚点（2026-12-01 从 8 份收紧：一个 loader 33MB，8 份就是 264MB）。
 
 退出码永远是 0，异常只写日志 —— 这个进程绝不能因为自己出错影响别的服务。
 """
@@ -38,7 +38,7 @@ SYSTEMCTL = "/usr/bin/systemctl"
 CHOWN = "/usr/bin/chown"
 
 PORT = 1337
-KEEP = 8            # 最多保留多少个可回滚版本
+KEEP = 1            # 只留 1 份回滚点（原来是 8 份，一个 33MB 就是 264MB）
 MIN_BYTES = 1024 * 1024
 
 
@@ -128,8 +128,43 @@ def write_hist(h):
 
 
 # ------------------------------------------------------------------ 主体
+def _cands():
+    """所有有效备份：[(版本号元组, mtime, 路径, 版本串)]；顺手清掉残包。"""
+    out = []
+    for f in SERVICES.glob("PluginLoader.*.bak"):
+        m = re.match(r"^PluginLoader\.(v?[0-9][0-9A-Za-z.\-]*)\.bak$", f.name)
+        if not m:
+            continue
+        if not valid(f):
+            # 残包/截断文件留着只会害人（回滚过去等于把机器弄死），直接清
+            try:
+                f.unlink()
+                log("removed invalid backup %s" % f.name)
+            except OSError:
+                pass
+            continue
+        v = m.group(1) if m.group(1).startswith("v") else "v" + m.group(1)
+        try:
+            out.append((ver_key(v), f.stat().st_mtime, f, v))
+        except OSError:
+            continue
+    return out
+
+
 def take_snapshot(ver):
-    """把当前 loader 存成 <ver>.bak；已存在且大小一致就跳过。"""
+    """存回滚点 —— 只在「一份更老的有效备份都没有」时才存当前版本。
+
+    2026-12-01 收紧。原来每 10 分钟就核一次、每个版本存一份完整镜像（33MB），
+    上限 8 份 = 264MB。但真正能回滚的只有**比当前更老**的版本：
+      · 已经有更老的有效备份 → 不用再存，那份就是退路；
+      · 一份更老的都没有 → 存当前版本这一份（现在是自拷贝，
+        等下次升级它就成了那一份更老的）。
+    """
+    if not ver:
+        return "skip"
+    vk = ver_key(ver)
+    if [x for x in _cands() if x[0] < vk]:
+        return "have-older"
     dst = SERVICES / ("PluginLoader.%s.bak" % ver)
     try:
         if dst.is_file() and dst.stat().st_size == LOADER.stat().st_size and valid(dst):
@@ -152,34 +187,28 @@ def take_snapshot(ver):
 
 
 def prune(keep_ver):
-    """保留最近 KEEP 个 + 永远保留当前版本；其余按版本号从旧到新删。"""
-    cands = []
-    for f in SERVICES.glob("PluginLoader.*.bak"):
-        m = re.match(r"^PluginLoader\.(v?[0-9][0-9A-Za-z.\-]*)\.bak$", f.name)
-        if not m:
+    """只留 1 份：优先「比当前更老的最新一份」，否则当前版本自己那份。
+
+    比当前更新的（预发布版之类）一律删 —— 回滚判据是 ver_key < cur，
+    它们永远不会被选中，留着纯占地方。
+    """
+    cands = _cands()
+    if not cands:
+        return
+    vk = ver_key(keep_ver)
+    older = [x for x in cands if x[0] < vk]
+    if older:
+        older.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        keep = {x[2] for x in older[:KEEP]}
+    else:
+        same = [x for x in cands if x[0] == vk]
+        keep = {x[2] for x in same[:KEEP]}
+    for _k, _mt, f, _v in cands:
+        if f in keep:
             continue
-        ver = m.group(1)
-        if not ver.startswith("v"):
-            ver = "v" + ver
-        if ver == keep_ver:
-            continue
-        if not valid(f):
-            # 无效备份直接清掉（残包留在那儿只会害人）
-            try:
-                f.unlink()
-                log("removed invalid backup %s" % f.name)
-            except OSError:
-                pass
-            continue
-        try:
-            cands.append((ver_key(ver), f.stat().st_mtime, f))
-        except OSError:
-            continue
-    cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
-    for _ver, _mt, f in cands[KEEP:]:
         try:
             f.unlink()
-            log("pruned old backup %s" % f.name)
+            log("pruned backup %s" % f.name)
         except OSError:
             pass
 
@@ -287,7 +316,14 @@ def auto_rollback(cur):
     return False
 
 
-def tick():
+def tick(mode="all"):
+    """mode:
+      all      —— 巡检 + 建备份点（默认，兼容旧调用）
+      health   —— 只做健康巡检与自愈，**不碰备份点**（几毫秒，可高频跑）
+      snapshot —— 只做备份点与清理，巡检也做但仅用于判断"这版能不能当退路"
+    分开的原因：建备份点要拷 33MB（重），健康巡检只是 pgrep + 连一下端口（轻）。
+    把两者绑在一个低频 timer 上，等于「插件栏坏了」要等一周才被发现。
+    """
     STATE.mkdir(parents=True, exist_ok=True)
 
     # 单实例：上一次还没跑完就跳过，避免并发写同一个 .bak
@@ -333,9 +369,18 @@ def tick():
             self_heal(ver, bool(pids), api)
             return 0
 
+        if mode == "health":
+            # 巡检模式到此为止：确认健康就够了，不做任何磁盘拷贝。
+            # 留一行日志，运维时能确认这条分支真的走到了（否则分不清
+            # 是"没备份"还是"备份逻辑被跳过"）。
+            log("health ok (%s, api=%s, 未动备份)" % (ver, api))
+            return 0
+
         r = take_snapshot(ver)
         if r == "created":
             log("snapshot created: %s" % ver)
+        elif r == "have-older":
+            log("snapshot skipped: %s 已有更老的可用回滚点" % ver)
         prune(ver)
 
         # 把「这个版本验证过能用」写进历史，网页端据此判断备份可信
@@ -352,9 +397,21 @@ def tick():
                 pass
 
 
+def _parse_mode(argv):
+    """支持 --mode=health / --mode=snapshot / --mode=all，也接受裸参数。"""
+    want = "all"
+    for a in argv[1:]:
+        v = a.split("=", 1)[1] if a.startswith("--mode=") else a.lstrip("-")
+        v = (v or "").strip().lower()
+        if v in ("all", "health", "snapshot"):
+            want = v
+    return want
+
+
 if __name__ == "__main__":
+    _mode = _parse_mode(sys.argv)
     try:
-        sys.exit(tick())
+        sys.exit(tick(_mode))
     except Exception as exc:  # noqa: BLE001
         log("tick crashed: %r" % (exc,))
         sys.exit(0)

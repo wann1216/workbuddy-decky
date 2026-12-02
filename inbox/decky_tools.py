@@ -1015,21 +1015,90 @@ def _history_remember(ver, note=""):
     return hist
 
 
-def decky_backup():
-    """给当前 loader 拍一份 .bak（幂等），并登记历史。
+def _loader_backups():
+    """services/ 下所有**有效**的 loader 备份：[(版本, 路径, 版本号元组)]。"""
+    out = []
+    try:
+        files = list(SERVICES.glob("PluginLoader.*.bak"))
+    except OSError:
+        return out
+    for f in files:
+        m = re.match(r"^PluginLoader\.(v?[0-9][0-9A-Za-z.\-]*)\.bak$", f.name)
+        if not m or not _valid_loader(f):
+            continue
+        v = m.group(1) if m.group(1).startswith("v") else "v" + m.group(1)
+        out.append((v, f, _ver_key(v)))
+    return out
 
-    这是「回滚」能做的前提：Decky 自己更新时**不一定**留备份，
-    所以每次打开面板/查询状态时顺手存一份，出问题就一定有退路。
+
+def _pick_loader_backup(cur):
+    """挑唯一该留的那份：优先「比当前更老的最新一份」，否则当前版本自己的拷贝。"""
+    cur_key = _ver_key(cur) if cur and cur != "unknown" else None
+    backs = _loader_backups()
+    if cur_key is not None:
+        older = [x for x in backs if x[2] < cur_key]
+        if older:
+            older.sort(key=lambda x: x[2], reverse=True)
+            return older[0]
+        for x in backs:
+            if x[2] == cur_key:
+                return x
+        return None
+    backs.sort(key=lambda x: x[2], reverse=True)
+    return backs[0] if backs else None
+
+
+def _prune_loader_backups(keep_path):
+    """只留 keep_path 一份，其余全删（含比当前更新的预发布包、残包）。
+
+    返回 (删掉的份数, 释放字节)。
+    """
+    n = freed = 0
+    try:
+        files = list(SERVICES.glob("PluginLoader.*.bak"))
+    except OSError:
+        return n, freed
+    for f in files:
+        if keep_path is not None and f == keep_path:
+            continue
+        try:
+            sz = f.stat().st_size
+            f.unlink()
+            n += 1
+            freed += sz
+        except OSError:
+            pass
+    return n, freed
+
+
+def decky_backup():
+    """保证「有且只有一个」loader 回滚点（幂等）。
+
+    2026-12-01 收紧：原来每个版本都存一份 33MB 的完整镜像，上限 8 份 = 264MB。
+    实测那些备份往往一份都用不上 —— 与当前文件同内容的副本回滚不了，
+    比当前更新的预发布版（ver_key >= cur）回滚逻辑也不会选，全是白占。
+    现在只留 1 份：优先「比当前更老的最新一份」（真能回滚的目标），
+    没有更老的就留当前版本自己的拷贝（下次升级后它就是更老的那份）。
     """
     cur = loader_version() or "unknown"
     ver = cur if cur.startswith("v") else ("v" + cur if cur != "unknown" else "")
     _history_remember(ver, "snapshot")
     if not LOADER_BIN.is_file():
         return {"ok": False, "error": "找不到 loader 本体：%s" % LOADER_BIN, "version": ver}
+
+    have = _pick_loader_backup(ver) if ver else None
+    if have is not None:
+        v, f, _k = have
+        n, freed = _prune_loader_backups(f)
+        extra = ("，清掉 %d 份多余备份释放 %.1f MB" % (n, freed / 1048576.0)) if n else ""
+        try:
+            mb = f.stat().st_size / 1048576.0
+        except OSError:
+            mb = 0.0
+        return {"ok": True, "version": ver, "path": str(f), "created": False,
+                "message": "回滚点已有 %s（%.1f MB），不再多存一份%s" % (v, mb, extra)}
+
     dst = _backup_of(ver) if ver else SERVICES / "PluginLoader.bak"
-    if dst.is_file() and dst.stat().st_size == LOADER_BIN.stat().st_size:
-        return {"ok": True, "version": ver, "path": str(dst), "created": False,
-                "message": "%s 的备份已存在" % ver}
     try:
         shutil.copy2(LOADER_BIN, dst)
     except OSError as exc:
@@ -1046,8 +1115,11 @@ def decky_backup():
             shutil.copy2(LOADER_VER, SERVICES / (".loader.version.%s.bak" % ver))
         except OSError:
             pass
+    n, freed = _prune_loader_backups(dst)
+    extra = ("，清掉 %d 份多余备份释放 %.1f MB" % (n, freed / 1048576.0)) if n else ""
     return {"ok": True, "version": ver, "path": str(dst), "created": True,
-            "message": "已把 %s 存成回滚点（%.1f MB）" % (ver, dst.stat().st_size / 1048576.0)}
+            "message": "已把 %s 存成回滚点（%.1f MB）%s"
+                       % (ver, dst.stat().st_size / 1048576.0, extra)}
 
 
 def _pick_rollback_target(arg=""):

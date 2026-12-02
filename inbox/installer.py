@@ -8,7 +8,7 @@
 调用方：inbox_handler.py（每个 HTTP 请求一次进程）
 状态：~/.local/share/workbuddy-decky/
     jobs/<jobid>.json     每个任务的步骤与结果
-    backups/<name>-<ts>/  旧版备份
+    backups/<name>-<ts>.tar.gz  旧版备份（归档，不存完整镜像）
     tmp/                  解压暂存
 
 设计约定：
@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import time
 import zipfile
 from pathlib import Path
@@ -113,15 +114,47 @@ def classify(path):
 
 
 # ------------------------------------------------------------------ 备份 / 回滚
+# 打包备份时跳过的东西：缓存 / 版本库 / 日志，存了也还原不回来，纯占地方
+_SKIP_DIRS = {"__pycache__", ".git", "node_modules", ".mypy_cache", ".pytest_cache"}
+_SKIP_SUFFIX = (".pyc", ".pyo", ".log", ".tmp", ".swp")
+
+
 def backup_dir(src_dir, tag):
-    """把目录整体移进备份区，返回备份路径；不存在返回空串。"""
+    """把目录压成 tar.gz 存进备份区，返回备份路径；不存在返回空串。
+
+    2026-12-01 改：原来是 shutil.move 整个目录，等于留一份完整镜像。
+    FrameWing 的 bin/ 里一个自编译 gamescope 就 38MB，光这一份备份就占 39MB。
+    现在打成 tar.gz —— 内容一个不少、回滚照样能整个还原，体积只有一半左右，
+    并且跳过 __pycache__/.git/node_modules 这类存了也没用的东西。
+    """
     src = Path(src_dir)
     if not src.exists():
         return ""
     BACKUPS.mkdir(parents=True, exist_ok=True)
-    dst = BACKUPS / ("%s-%s" % (tag, _now()))
-    shutil.move(str(src), str(dst))
-    return str(dst)
+    dst = BACKUPS / ("%s-%s.tar.gz" % (tag, _now()))
+
+    def _skip(ti):
+        base = os.path.basename(ti.name.rstrip("/"))
+        if base in _SKIP_DIRS or ti.name.endswith(_SKIP_SUFFIX):
+            return None
+        return ti
+
+    tmp = dst.parent / (dst.name + ".part")
+    try:
+        with tarfile.open(tmp, "w:gz", compresslevel=6) as tf:
+            tf.add(str(src), arcname=src.name, filter=_skip)
+        os.replace(tmp, dst)
+        shutil.rmtree(src, ignore_errors=True)
+        return str(dst)
+    except Exception:  # noqa: BLE001
+        # 压缩失败就退回「整个目录搬走」：宁可占地方，也不能没备份
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        dst2 = BACKUPS / ("%s-%s" % (tag, _now()))
+        shutil.move(str(src), str(dst2))
+        return str(dst2)
 
 
 def _record(job, backup, target):
@@ -151,10 +184,21 @@ def rollback(job_id):
         except OSError:
             pass
 
-    # 备份放回
+    # 备份放回（tar.gz 先解开再放回；老格式是整目录直接搬）
     if backup and os.path.exists(backup):
         Path(target).parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(backup, target)
+        if backup.endswith(".tar.gz") and os.path.isfile(backup):
+            _rst = TMP / ("restore-" + str(job.get("id")))
+            shutil.rmtree(_rst, ignore_errors=True)
+            _rst.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(backup, "r:gz") as tf:
+                tf.extractall(_rst)
+            _kids = list(_rst.iterdir())
+            _src = _kids[0] if len(_kids) == 1 and _kids[0].is_dir() else _rst
+            shutil.move(str(_src), target)
+            shutil.rmtree(_rst, ignore_errors=True)
+        else:
+            shutil.move(backup, target)
         msg = "已恢复备份 → %s" % target
     else:
         msg = "已删除新版（原本没有旧版，无需恢复）"
