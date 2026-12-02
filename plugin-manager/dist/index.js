@@ -50,6 +50,13 @@ const WB_CSS = `
   box-shadow: none !important;
   transform: none !important;
 }
+.wb-plain, .wb-plain.gpfocus, .wb-plain:focus, .wb-plain.wb-focused {
+  background: transparent !important;
+  border: none !important;
+}
+.wb-plain.gpfocus, .wb-plain:focus, .wb-plain.wb-focused {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75) !important;
+}
 `;
 const ELLIPSIS = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"};
 const scrollStyle = {
@@ -125,6 +132,7 @@ const errStyle = {fontSize: "12px", color: "#e05050", marginBottom: "4px"};
 function WbBtn({variant = "action", active = false, disabled = false, busy = false, style, onClick, children}) {
     const [focused, setFocused] = SP_REACT.useState(false);
     const isTile = variant === "tile";
+    const isPlain = variant === "plain";
     const isPrimary = variant === "primary";
     const base = isTile ? {
         minWidth: 0, width: "100%", flex: 1, margin: 0, padding: "8px 10px",
@@ -137,6 +145,14 @@ function WbBtn({variant = "action", active = false, disabled = false, busy = fal
         transform: focused ? "translateY(-1px)" : "none",
         color: "#edf1f7",
         opacity: disabled && !active ? 0.4 : busy ? 0.78 : 1
+    } : isPlain ? {
+        minWidth: 0, width: "auto", margin: 0, padding: 2,
+        borderRadius: 10, lineHeight: 1, boxSizing: "border-box",
+        background: "transparent", border: "none",
+        boxShadow: focused ? "0 0 0 2px rgba(56,189,248,0.75)" : "none",
+        transform: "none",
+        color: "#edf1f7",
+        opacity: disabled ? 0.45 : busy ? 0.78 : 1
     } : {
         minWidth: 0, width: "100%", margin: 0, padding: "7px 10px",
         fontSize: 12, fontWeight: 600, borderRadius: 7, lineHeight: 1.25, boxSizing: "border-box",
@@ -146,7 +162,7 @@ function WbBtn({variant = "action", active = false, disabled = false, busy = fal
         boxShadow: focused ? "0 0 0 2px #38bdf8, 0 2px 10px rgba(255,255,255,0.28)" : "none",
         opacity: disabled ? 0.45 : busy ? 0.78 : 1
     };
-    const cls = ["wb-btn", isTile ? "wb-tile" : "wb-action", active ? "wb-active" : "",
+    const cls = ["wb-btn", isTile ? "wb-tile" : isPlain ? "wb-plain" : "wb-action", active ? "wb-active" : "",
         focused ? "wb-focused" : "", disabled ? "wb-disabled" : ""].filter(Boolean).join(" ");
     return SP_JSX.jsx(DFL.DialogButton, {
         className: cls, disabled: disabled, noFocusRing: true,
@@ -199,7 +215,8 @@ function PMPanel() {
     const load = () => {
         setMsg("");
         return pluginsList().then((r) => {
-            const its = (r && r.ok && r.items) || [];
+            const its = ((r && r.ok && r.items) || [])
+                .filter((x) => x.id !== "plugin-manager" && x.name !== PLUGIN_TITLE);
             setItems(its);
             setSel((cur) => (its.some((x) => x.id === cur) ? cur : (its[0] ? its[0].id : null)));
         }).catch((e) => setMsg(String(e)));
@@ -274,9 +291,10 @@ function PMPanel() {
                     }, children: "★ 特别重要"}) : null
                 ]}),
                 SP_JSX.jsx("div", {style: {
-                    fontSize: 10.5, color: it.enabled ? "#94a3b8" : "#64748b", marginTop: 2,
-                    whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"
-                }, children: "v" + (it.version || "?") + " · " + (it.author || "未知作者") + " · " + (it.enabled ? "已启用" : "已停用")})
+                    fontSize: 10.5, lineHeight: 1.5, color: it.enabled ? "#94a3b8" : "#64748b", marginTop: 3,
+                    wordBreak: "break-word", overflow: "hidden",
+                    display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical"
+                }, children: it.desc || ("v" + (it.version || "?") + " · " + (it.author || "未知作者") + " · " + (it.enabled ? "已启用" : "已停用"))})
             ]}),
             sortMode
                 ? SP_JSX.jsxs("div", {style: {display: "flex", gap: 6, flexShrink: 0}, children: [
@@ -289,8 +307,8 @@ function PMPanel() {
                     SP_JSX.jsx(WbBtn, {onClick: () => setConfirm(null), children: "取消"})
                 ]})
                 : SP_JSX.jsx(WbBtn, {
-                    variant: "tile", active: it.enabled, busy: busy === it.id,
-                    style: {padding: "6px 8px", flexShrink: 0},
+                    variant: "plain", active: it.enabled, busy: busy === it.id,
+                    style: {flexShrink: 0},
                     onClick: () => onSwitchClick(it),
                     children: SP_JSX.jsx("div", {style: {
                         width: 36, height: 20, borderRadius: 10, padding: 2, boxSizing: "border-box",

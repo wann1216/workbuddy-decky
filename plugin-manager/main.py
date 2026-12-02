@@ -52,8 +52,8 @@ def plugins_state_sync():
     except OSError as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc), "items": []}
     for d in dirs:
-        if not d.is_dir():
-            continue
+        if not d.is_dir() or d.name == "plugin-manager":
+            continue  # 插件管理器自身不出现在列表里
         pj, dis = d / "plugin.json", d / "plugin.json.disabled"
         enabled = pj.exists()
         if not enabled and not dis.exists():
@@ -169,7 +169,12 @@ def plugin_reorder_sync(order):
         if meta is None:
             return {"ok": False, "error": "插件不存在: " + pid}
         names.append(meta.get("name") or pid)
-    try:  # 兜底：清单外的插件（如停用中的）追加末尾，避免丢序
+    try:  # 兜底：清单外的插件（如隐藏的插件管理器、停用中的）保持原相对位置，避免丢序/被挪到末尾
+        old_order = []
+        try:
+            old_order = json.loads(_loader_settings_path().read_text(encoding="utf-8")).get("pluginOrder") or []
+        except Exception:  # noqa: BLE001
+            old_order = []
         known = set()
         for dd in PLUGINS_DIR.iterdir():
             for cand in (dd / "plugin.json", dd / "plugin.json.disabled"):
@@ -178,6 +183,8 @@ def plugin_reorder_sync(order):
                     break
                 except Exception:  # noqa: BLE001
                     pass
+        for nm in [n for n in old_order if n in known and n not in names]:
+            names.insert(min(old_order.index(nm), len(names)), nm)
         for nm in sorted(known):
             if nm not in names:
                 names.append(nm)
