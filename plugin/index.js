@@ -74,7 +74,8 @@ const scrollStyle = {
     overflowY: "auto",
     overflowX: "hidden",
     padding: "8px 10px",
-    marginTop: "-6px",
+    marginTop: "0",
+    boxSizing: "border-box",
     background: "rgba(255,255,255,0.045)",
     border: "1px solid rgba(255,255,255,0.09)",
     borderRadius: "9px",
@@ -87,6 +88,7 @@ const msgStyle = (role) => ({
     margin: "5px 0",
     padding: "6px 9px",
     borderRadius: "8px",
+    boxSizing: "border-box",
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
     background: role === "user"
@@ -535,9 +537,9 @@ function WbPanel() {
             SP_JSX.jsxs(DFL.PanelSection, {
                 children: [
                     pinned ? SP_JSX.jsx(DFL.PanelSectionRow, {
-                        style: {paddingBottom: "0px"},
+                        style: {paddingTop: "0px", paddingBottom: "4px"},
                         children: SP_JSX.jsx("div", {
-                            style: {fontSize: "11.5px", lineHeight: "1.35", color: "rgba(255,255,255,0.5)",
+                            style: {fontSize: "11.5px", lineHeight: "1.35", color: "#94a3b8", marginBottom: "2px",
                                     whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"},
                             children: "📎 默认文件：" + pinned.name + (pinned.count > 1 ? " 等 " + pinned.count + " 个" : "") + "（说「这个文件」就用它）"
                         })
