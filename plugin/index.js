@@ -130,6 +130,18 @@ const msgLine = {
     overflow: "hidden",
     textOverflow: "ellipsis"
 };
+// 状态卡：按任务状态上色（琥珀=进行中 / 绿=完成 / 红=失败 / 灰=空闲）
+const wbStatusStyle = (text, busy) => {
+    const t = String(text || "");
+    const bad = /失败|错误|异常|未运行|不可用/.test(t);
+    const ok = /完成|已安装|已接收|成功|就绪/.test(t);
+    const tone = busy ? "rgba(234,179,8,0.16)" : bad ? "rgba(224,80,80,0.18)" : ok ? "rgba(34,197,94,0.16)" : "rgba(255,255,255,0.06)";
+    const bar = busy ? "#eab308" : bad ? "#e05050" : ok ? "#22c55e" : "rgba(255,255,255,0.16)";
+    return Object.assign({}, statusLine, {
+        height: "auto", whiteSpace: "normal", padding: "7px 10px",
+        borderRadius: "10px", background: tone, borderLeft: "3px solid " + bar
+    });
+};
 const netHint = {
     fontSize: "10.5px",
     lineHeight: "1.35",
@@ -573,7 +585,7 @@ function WbPanel() {
                 children: [
                     showQr && inbox && inbox.qr && SP_JSX.jsx(DFL.PanelSectionRow, {
                         children: SP_JSX.jsx("div", {
-                            style: {display: "flex", justifyContent: "center"},
+                            style: {display: "flex", justifyContent: "center", padding: "10px", borderRadius: "12px", background: "rgba(168,85,247,0.14)", border: "1px solid rgba(168,85,247,0.30)"},
                             children: SP_JSX.jsx("img", {
                                 src: inbox.qr,
                                 alt: "手机输入二维码",
@@ -615,7 +627,7 @@ function WbPanel() {
                 title: "主机",
                 children: [
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx("div", {style: statusLine, children: jobLine})
+                        children: SP_JSX.jsx("div", {style: wbStatusStyle(jobLine, hostBusy), children: jobLine})
                     }),
                     SP_JSX.jsx(DFL.PanelSectionRow, {
                         children: SP_JSX.jsx("div", {style: msgLine, children: hostMsg || "\u00a0"})
