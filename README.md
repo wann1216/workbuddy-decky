@@ -795,3 +795,20 @@ mkdir -p ~/.workbuddy/skills && cp -r /tmp/wbd/skills/armada-handheld ~/.workbud
 ```
 
 入口：`skills/armada-handheld/SKILL.md`。
+
+---
+
+## 相关仓库
+
+| 仓库 | 说明 |
+|---|---|
+| [migu-steam](https://github.com/wann1216/migu-steam) | 咪咕视频掌机版（GTK4 + WebKitGTK，手柄操作） |
+| [decky-plugin-manager](https://github.com/wann1216/decky-plugin-manager) | **插件管理器**独立插件：一行一插件 + 胶囊开关彻底停用/启用、排序（本仓库此前内嵌的管理页与 `plugin-manager/` 样板已迁到该仓库） |
+| [vela-npu](https://github.com/wann1216/vela-npu) | Vela 中文版恢复补丁（处理器预设 / 镜像轮转 / 面板布局） |
+
+### 本仓库文档
+
+- `docs/ARMADA-KNOWLEDGE.md` — 掌机知识库（备份策略、插件机制、系统更新等）
+- `docs/workbuddy-panel-preview.html` — 面板 UI 效果（Vela 设计语言）
+- `docs/scan-page-preview.html` — 手机扫码当键盘的页面效果
+

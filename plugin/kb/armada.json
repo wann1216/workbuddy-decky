@@ -877,7 +877,7 @@
       "cause": "骨架 = ~/homebrew/plugins/<folder>/{plugin.json, package.json, main.py, dist/index.js, assets/icon.png}。前端头部必须用 window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(API_VERSION, manifest.name) 拿 callable，manifest.name 必须与 plugin.json 的 name 一致（loader 按 name 路由）；导出 definePlugin(() => ({name, titleView, icon, content}))。后端 main.py 的 class Plugin 里 async 方法名 = callable 名（snake_case）。loader 只在启动时扫描 plugin.json，改文件后必须 systemctl restart plugin_loader",
       "steps": [
         {
-          "cmd": "cp -r ~/homebrew/plugins/workbuddy ~/homebrew/plugins/<新名>  # 或照 plugin-manager 样板（workbuddy-decky 仓库 plugin-manager/）",
+          "cmd": "cp -r ~/homebrew/plugins/workbuddy ~/homebrew/plugins/<新名>  # 或照 decky-plugin-manager 仓库样板（https://github.com/wann1216/decky-plugin-manager）",
           "risk": "low",
           "auto": false,
           "note": "样板含后端枚举/开关、Vela 风格 UI、图标生成说明"

@@ -1,0 +1,448 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>扫码页 · 白色 Apple 风格预览</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:40px 28px 56px;background:#f5f5f7;color:#1d1d1f;
+ font:400 15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC",system-ui,sans-serif;
+ -webkit-font-smoothing:antialiased}
+h1{margin:0 0 6px;font-size:28px;letter-spacing:-.02em}
+p.lead{margin:0 0 32px;color:#6e6e73;font-size:14px}
+.stage{display:flex;gap:36px;flex-wrap:wrap;align-items:flex-start}
+figure.dev{margin:0}
+figcaption{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.06em;
+ text-transform:uppercase;color:#86868b}
+.screen{background:#fff;border-radius:26px;overflow:hidden;
+ box-shadow:0 1px 2px rgba(0,0,0,.06),0 18px 44px rgba(0,0,0,.08)}
+iframe{display:block;border:0}
+.note{margin:34px 0 0;font-size:13px;color:#86868b;max-width:760px;line-height:1.7}
+</style></head><body>
+<h1>扫码页 · 白色 Apple 风格</h1>
+<p class="lead">同一套页面，手机上是纯白通栏，桌面浏览器自动收成居中的圆角卡片。</p>
+<div class="stage">
+  <figure class="dev">
+  <figcaption>手机 · 扫码后</figcaption>
+  <div class="screen" style="width:390px;height:800px">
+    <iframe srcdoc="&lt;!doctype html&gt;&lt;html lang=&quot;zh-CN&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1,viewport-fit=cover&quot;&gt;
+&lt;meta name=&quot;color-scheme&quot; content=&quot;light&quot;&gt;
+&lt;meta name=&quot;theme-color&quot; content=&quot;#ffffff&quot;&gt;
+&lt;meta name=&quot;apple-mobile-web-app-capable&quot; content=&quot;yes&quot;&gt;
+&lt;meta name=&quot;apple-mobile-web-app-status-bar-style&quot; content=&quot;default&quot;&gt;
+&lt;title&gt;发到掌机&lt;/title&gt;
+&lt;style&gt;
+:root{
+  color-scheme:light;
+  --ink:#1d1d1f; --sub:#6e6e73; --faint:#86868b;
+  --line:#d2d2d7; --hair:#e8e8ed; --fill:#f5f5f7;
+  --blue:#0071e3; --blue-hi:#0077ed; --green:#0a7d33; --red:#d70015;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{background:#fff}
+body{
+  margin:0;color:var(--ink);
+  font:400 17px/1.47 -apple-system,BlinkMacSystemFont,&quot;SF Pro Text&quot;,&quot;SF Pro Display&quot;,
+       &quot;Helvetica Neue&quot;,&quot;PingFang SC&quot;,&quot;Hiragino Sans GB&quot;,&quot;Microsoft YaHei&quot;,system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;
+  padding:max(26px,env(safe-area-inset-top)) 20px calc(34px + env(safe-area-inset-bottom));
+}
+.wrap{max-width:560px;margin:0 auto}
+.eyebrow{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.085em;
+         text-transform:uppercase;color:var(--faint)}
+h1{margin:0 0 8px;font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.022em}
+.sub{margin:0 0 24px;font-size:15px;line-height:1.5;color:var(--sub)}
+.card{background:#fff}
+textarea{display:block;width:100%;min-height:150px;padding:15px 16px;margin:0;
+  border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);
+  font-family:inherit;font-size:17px;line-height:1.47;resize:vertical;appearance:none;
+  transition:border-color .18s ease,box-shadow .18s ease}
+textarea::placeholder{color:#a1a1a6}
+textarea:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(0,113,227,.13)}
+.actions{display:flex;gap:10px;margin-top:14px}
+.btn{flex:1 1 0;min-height:50px;padding:0 18px;border:0;border-radius:980px;
+  font-family:inherit;font-size:17px;font-weight:500;line-height:1;cursor:pointer;
+  transition:background .16s ease,transform .12s ease,opacity .16s ease}
+.btn:active{transform:scale(.98)}
+.btn.ghost{background:var(--fill);color:var(--ink)}
+.btn.ghost:hover{background:#ebebef}
+.btn.primary{background:var(--blue);color:#fff}
+.btn.primary:hover{background:var(--blue-hi)}
+.btn.primary:disabled{opacity:.42;cursor:default;transform:none}
+#file{display:none}
+.files{margin-top:12px;font-size:13px;line-height:1.5;color:var(--sub);word-break:break-all}
+.files:empty{display:none}
+.msg{margin-top:14px;font-size:15px;line-height:1.5;min-height:22px;color:var(--sub)}
+.ok{color:var(--green)}
+.err{color:var(--red)}
+.foot{margin:26px 0 0;font-size:12px;line-height:1.6;color:var(--faint)}
+@media (min-width:700px){
+  body{padding:56px 24px 72px}
+  h1{font-size:40px}
+  .card{padding:24px;border:1px solid var(--hair);border-radius:20px;
+        box-shadow:0 12px 34px rgba(0,0,0,.055)}
+  .foot{text-align:center}
+}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;main class=&quot;wrap&quot;&gt;
+  &lt;p class=&quot;eyebrow&quot;&gt;WorkBuddy&lt;/p&gt;
+  &lt;h1&gt;发到掌机&lt;/h1&gt;
+  &lt;p class=&quot;sub&quot;&gt;文字和附件都会存进掌机收件箱，那边会自动读走。&lt;/p&gt;
+  &lt;section class=&quot;card&quot;&gt;
+    &lt;textarea id=&quot;text&quot; placeholder=&quot;想对掌机说什么？比如：把刚才的截图发我 / 帮我看看这个文件&quot;&gt;&lt;/textarea&gt;
+    &lt;div class=&quot;actions&quot;&gt;
+      &lt;button id=&quot;pick&quot; class=&quot;btn ghost&quot; type=&quot;button&quot;&gt;选择附件&lt;/button&gt;
+      &lt;button id=&quot;send&quot; class=&quot;btn primary&quot; type=&quot;button&quot;&gt;发送&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;input id=&quot;file&quot; type=&quot;file&quot; multiple&gt;
+    &lt;div id=&quot;files&quot; class=&quot;files&quot;&gt;&lt;/div&gt;
+    &lt;div id=&quot;msg&quot; class=&quot;msg&quot;&gt;&lt;/div&gt;
+  &lt;/section&gt;
+  &lt;p class=&quot;foot&quot;&gt;关掉页面即结束 · 掌机端会自动读取&lt;/p&gt;
+&lt;/main&gt;
+&lt;script&gt;
+const TOKEN=&quot;DEMO-TOKEN&quot;, API=&#x27;/i/&#x27;+TOKEN+&#x27;/send&#x27;;
+const $=s=&gt;document.querySelector(s);
+let picked=[];
+$(&#x27;#pick&#x27;).onclick=()=&gt;$(&#x27;#file&#x27;).click();
+$(&#x27;#file&#x27;).onchange=e=&gt;{picked=[...e.target.files];
+  $(&#x27;#files&#x27;).textContent=picked.length?(&#x27;已选 &#x27;+picked.length+&#x27; 个：&#x27;+picked.map(f=&gt;f.name).join(&#x27;、&#x27;)):&#x27;&#x27;;};
+function readAsB64(f){return new Promise((res,rej)=&gt;{const r=new FileReader();
+  r.onload=()=&gt;res(String(r.result).split(&#x27;,&#x27;)[1]||&#x27;&#x27;);r.onerror=rej;r.readAsDataURL(f);});}
+// 进度条（动态插入，避免改 HTML 结构）
+(function(){
+  const m=document.querySelector(&#x27;#msg&#x27;);
+  if(!m||document.querySelector(&#x27;#bar&#x27;)) return;
+  const b=document.createElement(&#x27;div&#x27;);
+  b.id=&#x27;bar&#x27;;
+  b.style.cssText=&#x27;display:none;height:4px;border-radius:2px;background:#e8e8ed;margin:12px 0 0;overflow:hidden&#x27;;
+  const f2=document.createElement(&#x27;div&#x27;);
+  f2.id=&#x27;fill&#x27;;
+  f2.style.cssText=&#x27;height:100%;width:0;background:#0071e3;border-radius:2px;transition:width .2s&#x27;;
+  b.appendChild(f2);
+  m.parentNode.insertBefore(b, m.nextSibling);
+})();
+function setBar(pct){
+  const b=document.querySelector(&#x27;#bar&#x27;), f=document.querySelector(&#x27;#fill&#x27;);
+  if(!b||!f) return;
+  b.style.display=&#x27;block&#x27;; f.style.width=Math.max(0,Math.min(100,pct))+&#x27;%&#x27;;
+}
+function hideBar(){ const b=document.querySelector(&#x27;#bar&#x27;); if(b) b.style.display=&#x27;none&#x27;; }
+
+function putStream(f,text){
+  // 8MB 分片 + 失败重试 + 跨刷新续传（dir 记在 localStorage）
+  const CH=8*1024*1024;
+  const key=&#x27;wbup:&#x27;+f.name+&#x27;:&#x27;+f.size;
+  const base0=&#x27;http://&#x27;+location.hostname+&#x27;:8791/u/&#x27;+TOKEN+
+    &#x27;?name=&#x27;+encodeURIComponent(f.name)+&#x27;&amp;text=&#x27;+encodeURIComponent(text||&#x27;&#x27;);
+  return (async()=&gt;{
+    let dir=localStorage.getItem(key)||&#x27;&#x27;;
+    let off=0;
+    try{ await fetch(&#x27;/wake&#x27;,{cache:&#x27;no-store&#x27;}); }catch(e){}
+    setBar(0);
+    $(&#x27;#msg&#x27;).textContent=&#x27;准备上传 &#x27;+f.name+&#x27;…&#x27;;
+    try{
+      // 先按记录的 dir 找；没有记录就不带 dir，让服务端全盘找同名 .part
+      const r=await fetch(base0+&#x27;/stat?name=&#x27;+encodeURIComponent(f.name)+
+                          (dir?(&#x27;&amp;dir=&#x27;+dir):&#x27;&#x27;),{cache:&#x27;no-store&#x27;});
+      const d=await r.json();
+      if(d.ok&amp;&amp;d.have&gt;0&amp;&amp;d.have&lt;=f.size){
+        dir=d.dir||dir; off=d.have;
+        $(&#x27;#msg&#x27;).textContent=&#x27;续传 &#x27;+f.name+&#x27;  从 &#x27;+Math.round(off/f.size*100)+&#x27;%&#x27;;
+        localStorage.setItem(key,dir);
+      }else if(!dir){ dir=&#x27;u&#x27;+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+        localStorage.setItem(key,dir); }
+    }catch(e){ if(!dir){ dir=&#x27;u&#x27;+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+      localStorage.setItem(key,dir); } }
+    if(!dir){ dir=&#x27;u&#x27;+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+      localStorage.setItem(key,dir); }
+    const base=base0+&#x27;&amp;dir=&#x27;+dir;
+    while(off&lt;f.size){
+      const end=Math.min(off+CH,f.size);
+      const blob=f.slice(off,end);
+      let ok=false;
+      for(let t=0;t&lt;3&amp;&amp;!ok;t++){
+        try{
+          const r=await fetch(base+&#x27;&amp;offset=&#x27;+off+&#x27;&amp;final=&#x27;+(end&gt;=f.size?&#x27;1&#x27;:&#x27;0&#x27;),
+                              {method:&#x27;POST&#x27;,body:blob});
+          const d=await r.json();
+          if(!d.ok) throw new Error(d.error||&#x27;分片失败&#x27;);
+          ok=true; off=end;
+        }catch(e){
+          if(t===2) throw e;
+          $(&#x27;#msg&#x27;).textContent=&#x27;重试 &#x27;+f.name+&#x27; (&#x27;+(t+1)+&#x27;/3)…&#x27;;
+          await new Promise(r=&gt;setTimeout(r,800));
+        }
+      }
+      const pct=Math.round(off/f.size*100);
+      $(&#x27;#msg&#x27;).textContent=&#x27;上传 &#x27;+f.name+&#x27;  &#x27;+pct+&#x27;%&#x27;;
+      setBar(pct);
+    }
+    localStorage.removeItem(key);
+    setBar(100);
+    return {ok:true};
+  })();
+}
+$(&#x27;#send&#x27;).onclick=async()=&gt;{
+  const text=$(&#x27;#text&#x27;).value.trim();
+  if(!text &amp;&amp; picked.length===0){$(&#x27;#msg&#x27;).className=&#x27;err&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;写点内容或选个附件&#x27;;return;}
+  $(&#x27;#send&#x27;).disabled=true;$(&#x27;#msg&#x27;).className=&#x27;&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;发送中…&#x27;;
+  try{
+    const big=picked.filter(f=&gt;f.size&gt;=20*1024*1024);
+    const small=picked.filter(f=&gt;f.size&lt;20*1024*1024);
+    for(const f of big){ await putStream(f,text); }   // 大文件：流式直传
+    const files=[];
+    for(const f of small){ files.push({name:f.name,data:await readAsB64(f)}); }
+    if(big.length &amp;&amp; !text &amp;&amp; !small.length){ $(&#x27;#msg&#x27;).className=&#x27;ok&#x27;;
+      $(&#x27;#msg&#x27;).textContent=&#x27;已上传 &#x27;+big.length+&#x27; 个大文件 ✓&#x27;; picked=[]; $(&#x27;#files&#x27;).textContent=&#x27;&#x27;;
+      $(&#x27;#file&#x27;).value=&#x27;&#x27;; return; }
+    const r=await fetch(API,{method:&#x27;POST&#x27;,headers:{&#x27;Content-Type&#x27;:&#x27;application/json&#x27;},
+      body:JSON.stringify({text:text,files:files})});
+    const d=await r.json();
+    if(!d.ok) throw new Error(d.error||&#x27;发送失败&#x27;);
+    $(&#x27;#msg&#x27;).className=&#x27;ok&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;已发送 ✓&#x27;+(d.files?(&#x27;（&#x27;+d.files+&#x27; 个附件）&#x27;):&#x27;&#x27;);
+    $(&#x27;#text&#x27;).value=&#x27;&#x27;;picked=[];$(&#x27;#files&#x27;).textContent=&#x27;&#x27;;$(&#x27;#file&#x27;).value=&#x27;&#x27;;
+  }catch(e){$(&#x27;#msg&#x27;).className=&#x27;err&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;失败：&#x27;+e.message;}
+  finally{$(&#x27;#send&#x27;).disabled=false;}
+};
+&lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;
+" style="width:390px;height:800px"></iframe>
+  </div>
+</figure>
+  <figure class="dev">
+  <figcaption>链接失效页</figcaption>
+  <div class="screen" style="width:390px;height:420px">
+    <iframe srcdoc="&lt;!doctype html&gt;&lt;html lang=&quot;zh-CN&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1,viewport-fit=cover&quot;&gt;
+&lt;meta name=&quot;color-scheme&quot; content=&quot;light&quot;&gt;
+&lt;meta name=&quot;theme-color&quot; content=&quot;#ffffff&quot;&gt;
+&lt;title&gt;链接已失效&lt;/title&gt;
+&lt;style&gt;
+:root{color-scheme:light}
+*{box-sizing:border-box}
+html,body{background:#fff}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+  padding:32px 24px;color:#1d1d1f;text-align:center;
+  font:400 17px/1.5 -apple-system,BlinkMacSystemFont,&quot;SF Pro Text&quot;,&quot;Helvetica Neue&quot;,
+       &quot;PingFang SC&quot;,&quot;Hiragino Sans GB&quot;,&quot;Microsoft YaHei&quot;,system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased}
+.box{max-width:420px}
+.mark{width:60px;height:60px;margin:0 auto 22px;border-radius:18px;background:#f5f5f7;
+  display:flex;align-items:center;justify-content:center;
+  font-size:26px;font-weight:600;color:#86868b}
+h1{margin:0 0 10px;font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.015em}
+p{margin:0;font-size:15px;line-height:1.6;color:#6e6e73}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;div class=&quot;box&quot;&gt;
+  &lt;div class=&quot;mark&quot;&gt;!&lt;/div&gt;
+  &lt;h1&gt;链接不完整或已失效&lt;/h1&gt;
+  &lt;p&gt;回到掌机面板重新扫一次二维码，地址里要带那串随机访问码。&lt;/p&gt;
+&lt;/div&gt;
+&lt;/body&gt;&lt;/html&gt;
+" style="width:390px;height:420px"></iframe>
+  </div>
+</figure>
+  <figure class="dev">
+  <figcaption>桌面浏览器</figcaption>
+  <div class="screen" style="width:860px;height:620px">
+    <iframe srcdoc="&lt;!doctype html&gt;&lt;html lang=&quot;zh-CN&quot;&gt;
+&lt;head&gt;
+&lt;meta charset=&quot;utf-8&quot;&gt;
+&lt;meta name=&quot;viewport&quot; content=&quot;width=device-width,initial-scale=1,viewport-fit=cover&quot;&gt;
+&lt;meta name=&quot;color-scheme&quot; content=&quot;light&quot;&gt;
+&lt;meta name=&quot;theme-color&quot; content=&quot;#ffffff&quot;&gt;
+&lt;meta name=&quot;apple-mobile-web-app-capable&quot; content=&quot;yes&quot;&gt;
+&lt;meta name=&quot;apple-mobile-web-app-status-bar-style&quot; content=&quot;default&quot;&gt;
+&lt;title&gt;发到掌机&lt;/title&gt;
+&lt;style&gt;
+:root{
+  color-scheme:light;
+  --ink:#1d1d1f; --sub:#6e6e73; --faint:#86868b;
+  --line:#d2d2d7; --hair:#e8e8ed; --fill:#f5f5f7;
+  --blue:#0071e3; --blue-hi:#0077ed; --green:#0a7d33; --red:#d70015;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{background:#fff}
+body{
+  margin:0;color:var(--ink);
+  font:400 17px/1.47 -apple-system,BlinkMacSystemFont,&quot;SF Pro Text&quot;,&quot;SF Pro Display&quot;,
+       &quot;Helvetica Neue&quot;,&quot;PingFang SC&quot;,&quot;Hiragino Sans GB&quot;,&quot;Microsoft YaHei&quot;,system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;
+  padding:max(26px,env(safe-area-inset-top)) 20px calc(34px + env(safe-area-inset-bottom));
+}
+.wrap{max-width:560px;margin:0 auto}
+.eyebrow{margin:0 0 10px;font-size:12px;font-weight:600;letter-spacing:.085em;
+         text-transform:uppercase;color:var(--faint)}
+h1{margin:0 0 8px;font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.022em}
+.sub{margin:0 0 24px;font-size:15px;line-height:1.5;color:var(--sub)}
+.card{background:#fff}
+textarea{display:block;width:100%;min-height:150px;padding:15px 16px;margin:0;
+  border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);
+  font-family:inherit;font-size:17px;line-height:1.47;resize:vertical;appearance:none;
+  transition:border-color .18s ease,box-shadow .18s ease}
+textarea::placeholder{color:#a1a1a6}
+textarea:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 4px rgba(0,113,227,.13)}
+.actions{display:flex;gap:10px;margin-top:14px}
+.btn{flex:1 1 0;min-height:50px;padding:0 18px;border:0;border-radius:980px;
+  font-family:inherit;font-size:17px;font-weight:500;line-height:1;cursor:pointer;
+  transition:background .16s ease,transform .12s ease,opacity .16s ease}
+.btn:active{transform:scale(.98)}
+.btn.ghost{background:var(--fill);color:var(--ink)}
+.btn.ghost:hover{background:#ebebef}
+.btn.primary{background:var(--blue);color:#fff}
+.btn.primary:hover{background:var(--blue-hi)}
+.btn.primary:disabled{opacity:.42;cursor:default;transform:none}
+#file{display:none}
+.files{margin-top:12px;font-size:13px;line-height:1.5;color:var(--sub);word-break:break-all}
+.files:empty{display:none}
+.msg{margin-top:14px;font-size:15px;line-height:1.5;min-height:22px;color:var(--sub)}
+.ok{color:var(--green)}
+.err{color:var(--red)}
+.foot{margin:26px 0 0;font-size:12px;line-height:1.6;color:var(--faint)}
+@media (min-width:700px){
+  body{padding:56px 24px 72px}
+  h1{font-size:40px}
+  .card{padding:24px;border:1px solid var(--hair);border-radius:20px;
+        box-shadow:0 12px 34px rgba(0,0,0,.055)}
+  .foot{text-align:center}
+}
+&lt;/style&gt;
+&lt;/head&gt;
+&lt;body&gt;
+&lt;main class=&quot;wrap&quot;&gt;
+  &lt;p class=&quot;eyebrow&quot;&gt;WorkBuddy&lt;/p&gt;
+  &lt;h1&gt;发到掌机&lt;/h1&gt;
+  &lt;p class=&quot;sub&quot;&gt;文字和附件都会存进掌机收件箱，那边会自动读走。&lt;/p&gt;
+  &lt;section class=&quot;card&quot;&gt;
+    &lt;textarea id=&quot;text&quot; placeholder=&quot;想对掌机说什么？比如：把刚才的截图发我 / 帮我看看这个文件&quot;&gt;&lt;/textarea&gt;
+    &lt;div class=&quot;actions&quot;&gt;
+      &lt;button id=&quot;pick&quot; class=&quot;btn ghost&quot; type=&quot;button&quot;&gt;选择附件&lt;/button&gt;
+      &lt;button id=&quot;send&quot; class=&quot;btn primary&quot; type=&quot;button&quot;&gt;发送&lt;/button&gt;
+    &lt;/div&gt;
+    &lt;input id=&quot;file&quot; type=&quot;file&quot; multiple&gt;
+    &lt;div id=&quot;files&quot; class=&quot;files&quot;&gt;&lt;/div&gt;
+    &lt;div id=&quot;msg&quot; class=&quot;msg&quot;&gt;&lt;/div&gt;
+  &lt;/section&gt;
+  &lt;p class=&quot;foot&quot;&gt;关掉页面即结束 · 掌机端会自动读取&lt;/p&gt;
+&lt;/main&gt;
+&lt;script&gt;
+const TOKEN=&quot;DEMO-TOKEN&quot;, API=&#x27;/i/&#x27;+TOKEN+&#x27;/send&#x27;;
+const $=s=&gt;document.querySelector(s);
+let picked=[];
+$(&#x27;#pick&#x27;).onclick=()=&gt;$(&#x27;#file&#x27;).click();
+$(&#x27;#file&#x27;).onchange=e=&gt;{picked=[...e.target.files];
+  $(&#x27;#files&#x27;).textContent=picked.length?(&#x27;已选 &#x27;+picked.length+&#x27; 个：&#x27;+picked.map(f=&gt;f.name).join(&#x27;、&#x27;)):&#x27;&#x27;;};
+function readAsB64(f){return new Promise((res,rej)=&gt;{const r=new FileReader();
+  r.onload=()=&gt;res(String(r.result).split(&#x27;,&#x27;)[1]||&#x27;&#x27;);r.onerror=rej;r.readAsDataURL(f);});}
+// 进度条（动态插入，避免改 HTML 结构）
+(function(){
+  const m=document.querySelector(&#x27;#msg&#x27;);
+  if(!m||document.querySelector(&#x27;#bar&#x27;)) return;
+  const b=document.createElement(&#x27;div&#x27;);
+  b.id=&#x27;bar&#x27;;
+  b.style.cssText=&#x27;display:none;height:4px;border-radius:2px;background:#e8e8ed;margin:12px 0 0;overflow:hidden&#x27;;
+  const f2=document.createElement(&#x27;div&#x27;);
+  f2.id=&#x27;fill&#x27;;
+  f2.style.cssText=&#x27;height:100%;width:0;background:#0071e3;border-radius:2px;transition:width .2s&#x27;;
+  b.appendChild(f2);
+  m.parentNode.insertBefore(b, m.nextSibling);
+})();
+function setBar(pct){
+  const b=document.querySelector(&#x27;#bar&#x27;), f=document.querySelector(&#x27;#fill&#x27;);
+  if(!b||!f) return;
+  b.style.display=&#x27;block&#x27;; f.style.width=Math.max(0,Math.min(100,pct))+&#x27;%&#x27;;
+}
+function hideBar(){ const b=document.querySelector(&#x27;#bar&#x27;); if(b) b.style.display=&#x27;none&#x27;; }
+
+function putStream(f,text){
+  // 8MB 分片 + 失败重试 + 跨刷新续传（dir 记在 localStorage）
+  const CH=8*1024*1024;
+  const key=&#x27;wbup:&#x27;+f.name+&#x27;:&#x27;+f.size;
+  const base0=&#x27;http://&#x27;+location.hostname+&#x27;:8791/u/&#x27;+TOKEN+
+    &#x27;?name=&#x27;+encodeURIComponent(f.name)+&#x27;&amp;text=&#x27;+encodeURIComponent(text||&#x27;&#x27;);
+  return (async()=&gt;{
+    let dir=localStorage.getItem(key)||&#x27;&#x27;;
+    let off=0;
+    try{ await fetch(&#x27;/wake&#x27;,{cache:&#x27;no-store&#x27;}); }catch(e){}
+    setBar(0);
+    $(&#x27;#msg&#x27;).textContent=&#x27;准备上传 &#x27;+f.name+&#x27;…&#x27;;
+    try{
+      // 先按记录的 dir 找；没有记录就不带 dir，让服务端全盘找同名 .part
+      const r=await fetch(base0+&#x27;/stat?name=&#x27;+encodeURIComponent(f.name)+
+                          (dir?(&#x27;&amp;dir=&#x27;+dir):&#x27;&#x27;),{cache:&#x27;no-store&#x27;});
+      const d=await r.json();
+      if(d.ok&amp;&amp;d.have&gt;0&amp;&amp;d.have&lt;=f.size){
+        dir=d.dir||dir; off=d.have;
+        $(&#x27;#msg&#x27;).textContent=&#x27;续传 &#x27;+f.name+&#x27;  从 &#x27;+Math.round(off/f.size*100)+&#x27;%&#x27;;
+        localStorage.setItem(key,dir);
+      }else if(!dir){ dir=&#x27;u&#x27;+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+        localStorage.setItem(key,dir); }
+    }catch(e){ if(!dir){ dir=&#x27;u&#x27;+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+      localStorage.setItem(key,dir); } }
+    if(!dir){ dir=&#x27;u&#x27;+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+      localStorage.setItem(key,dir); }
+    const base=base0+&#x27;&amp;dir=&#x27;+dir;
+    while(off&lt;f.size){
+      const end=Math.min(off+CH,f.size);
+      const blob=f.slice(off,end);
+      let ok=false;
+      for(let t=0;t&lt;3&amp;&amp;!ok;t++){
+        try{
+          const r=await fetch(base+&#x27;&amp;offset=&#x27;+off+&#x27;&amp;final=&#x27;+(end&gt;=f.size?&#x27;1&#x27;:&#x27;0&#x27;),
+                              {method:&#x27;POST&#x27;,body:blob});
+          const d=await r.json();
+          if(!d.ok) throw new Error(d.error||&#x27;分片失败&#x27;);
+          ok=true; off=end;
+        }catch(e){
+          if(t===2) throw e;
+          $(&#x27;#msg&#x27;).textContent=&#x27;重试 &#x27;+f.name+&#x27; (&#x27;+(t+1)+&#x27;/3)…&#x27;;
+          await new Promise(r=&gt;setTimeout(r,800));
+        }
+      }
+      const pct=Math.round(off/f.size*100);
+      $(&#x27;#msg&#x27;).textContent=&#x27;上传 &#x27;+f.name+&#x27;  &#x27;+pct+&#x27;%&#x27;;
+      setBar(pct);
+    }
+    localStorage.removeItem(key);
+    setBar(100);
+    return {ok:true};
+  })();
+}
+$(&#x27;#send&#x27;).onclick=async()=&gt;{
+  const text=$(&#x27;#text&#x27;).value.trim();
+  if(!text &amp;&amp; picked.length===0){$(&#x27;#msg&#x27;).className=&#x27;err&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;写点内容或选个附件&#x27;;return;}
+  $(&#x27;#send&#x27;).disabled=true;$(&#x27;#msg&#x27;).className=&#x27;&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;发送中…&#x27;;
+  try{
+    const big=picked.filter(f=&gt;f.size&gt;=20*1024*1024);
+    const small=picked.filter(f=&gt;f.size&lt;20*1024*1024);
+    for(const f of big){ await putStream(f,text); }   // 大文件：流式直传
+    const files=[];
+    for(const f of small){ files.push({name:f.name,data:await readAsB64(f)}); }
+    if(big.length &amp;&amp; !text &amp;&amp; !small.length){ $(&#x27;#msg&#x27;).className=&#x27;ok&#x27;;
+      $(&#x27;#msg&#x27;).textContent=&#x27;已上传 &#x27;+big.length+&#x27; 个大文件 ✓&#x27;; picked=[]; $(&#x27;#files&#x27;).textContent=&#x27;&#x27;;
+      $(&#x27;#file&#x27;).value=&#x27;&#x27;; return; }
+    const r=await fetch(API,{method:&#x27;POST&#x27;,headers:{&#x27;Content-Type&#x27;:&#x27;application/json&#x27;},
+      body:JSON.stringify({text:text,files:files})});
+    const d=await r.json();
+    if(!d.ok) throw new Error(d.error||&#x27;发送失败&#x27;);
+    $(&#x27;#msg&#x27;).className=&#x27;ok&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;已发送 ✓&#x27;+(d.files?(&#x27;（&#x27;+d.files+&#x27; 个附件）&#x27;):&#x27;&#x27;);
+    $(&#x27;#text&#x27;).value=&#x27;&#x27;;picked=[];$(&#x27;#files&#x27;).textContent=&#x27;&#x27;;$(&#x27;#file&#x27;).value=&#x27;&#x27;;
+  }catch(e){$(&#x27;#msg&#x27;).className=&#x27;err&#x27;;$(&#x27;#msg&#x27;).textContent=&#x27;失败：&#x27;+e.message;}
+  finally{$(&#x27;#send&#x27;).disabled=false;}
+};
+&lt;/script&gt;
+&lt;/body&gt;&lt;/html&gt;
+" style="width:860px;height:620px"></iframe>
+  </div>
+</figure>
+</div>
+<p class="note">配色：纯白 #fff 底 · 文字 #1d1d1f · 次级 #6e6e73 · 描边 #d2d2d7 · 主按钮 Apple 蓝 #0071e3（980px 胶囊）。
+字体走 SF Pro / 苹方；<code>color-scheme:light</code> 保证手机夜间模式也不会被系统反色。</p>
+</body></html>
