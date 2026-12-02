@@ -670,6 +670,52 @@
         }
       ],
       "verify": "负边距去掉、box-sizing 补齐后，文字与卡片分开不再压字"
+    },
+    {
+      "id": "steam-shortcut-canvas",
+      "title": "非 Steam 应用界面被裁/超大（Steam 游戏画布分辨率）",
+      "keywords": [
+        "界面",
+        "不适配",
+        "被裁",
+        "切掉",
+        "超大",
+        "模糊",
+        "分辨率",
+        "画布",
+        "960x540",
+        "native",
+        "原生",
+        "zenity",
+        "对话框",
+        "排版",
+        "错位",
+        "快捷方式",
+        "steam"
+      ],
+      "symptom": "非 Steam 快捷方式应用（BananaNative 选择器、zenity 对话框等）在掌机上排版散架：文字/按钮左右被切、整体比设计大一圈、看着发虚",
+      "cause": "Steam 每游戏画布默认是 960x540（localconfig.vdf → shortcuts → <appid> → ResolutionOverride2），gamescope 把小画布放大 2 倍铺 1080p 屏；GTK 应用按 1.5 倍字体（gtk-xft-dpi=147456）排最小宽度 ~1500px 的内容，在 960 画布里必然裁切。appid=crc32(exe路径+AppName)|0x80000000（exe 不带引号）",
+      "steps": [
+        {
+          "cmd": "grep -A2 '\"<appid>\"' /var/home/armada/.local/share/Steam/userdata/*/config/localconfig.vdf | head -4",
+          "risk": "low",
+          "auto": false,
+          "note": "先看该应用的 ResolutionOverride2 现值；appid 用 crc32(exe+AppName)|0x80000000 算"
+        },
+        {
+          "cmd": "python3 /var/tmp/bn_res_watch.py 45 &  # 守护写入器：每2s确保条目在配置里",
+          "risk": "low",
+          "auto": false,
+          "note": "改 localconfig.vdf 必须配合杀 Steam：Steam 从内存整体重写该文件，外部编辑会被冲掉；守护+重生读取才持久"
+        },
+        {
+          "cmd": "steam.sh -shutdown 后 kill steam 进程，等重生读取（条目进内存即永久）",
+          "risk": "medium",
+          "auto": false,
+          "note": "Steam 会闪断约 20-40 秒后自动回来（gamescope-session 重生）；验证=杀 Steam 后条目仍在写盘结果里"
+        }
+      ],
+      "verify": "重新打开应用，界面按 1920x1080 排版，不再裁切；画布放大倍数=1920/游戏分辨率（照片里元素异常大的倍率可反推画布）"
     }
   ]
 }
