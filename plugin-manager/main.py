@@ -80,7 +80,14 @@ def plugins_state_sync():
             "important": d.name in PM_IMPORTANT,
             "desc": PM_DESC.get(d.name) or pub.get("description") or "",
         })
-    items.sort(key=lambda it: (not it["important"], it["name"].lower()))
+    # 按 loader.json 的 pluginOrder（=侧边栏顺序）排；未登记的排到后面
+    pos = {}
+    try:
+        for i, n in enumerate(json.loads(_loader_settings_path().read_text(encoding="utf-8")).get("pluginOrder") or []):
+            pos.setdefault(n, i)
+    except Exception:  # noqa: BLE001
+        pass
+    items.sort(key=lambda it: (pos.get(it["name"], 10 ** 6), not it["important"], it["name"].lower()))
     return {"ok": True, "items": items}
 
 
@@ -117,12 +124,94 @@ def plugin_toggle_sync(folder, enable):
     return {"ok": True, "id": name, "enabled": bool(enable), "restarting": restarted}
 
 
+def _loader_settings_path():
+    for p in (str(PLUGINS_DIR.parent / "settings" / "loader.json"),
+              "/var/home/armada/homebrew/settings/loader.json",
+              os.path.expanduser("~/homebrew/settings/loader.json")):
+        if p.strip("/") and Path(p).is_file():
+            return Path(p)
+    return Path("/var/home/armada/homebrew/settings/loader.json")
+
+
+ORDER_PAYLOAD = "/var/tmp/wb-order.json"
+ORDER_APPLY = "/var/tmp/wb-order-apply.py"
+_APPLY_SRC = """import json
+p = "/var/home/armada/homebrew/settings/loader.json"
+try:
+    d = json.load(open(p, encoding="utf-8"))
+except Exception:
+    d = {}
+d["pluginOrder"] = json.load(open("/var/tmp/wb-order.json", encoding="utf-8"))["names"]
+json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+print("order written:", len(d["pluginOrder"]))
+"""
+
+
+def plugin_reorder_sync(order):
+    """固定插件排序：写 loader.json 的 pluginOrder（=侧边栏顺序）。
+    loader 运行中退出会把内存旧值写回 → 必须在「停 loader」窗口内写，
+    故用 systemd-run 延迟独立执行 stop -> 写 -> start。"""
+    ids = [str(x) for x in (order or [])]
+    if not ids or len(ids) > 64 or len(set(ids)) != len(ids):
+        return {"ok": False, "error": "bad order"}
+    names = []
+    for pid in ids:
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", pid):
+            return {"ok": False, "error": "bad plugin id"}
+        d = PLUGINS_DIR / pid
+        meta = None
+        for cand in (d / "plugin.json", d / "plugin.json.disabled"):
+            try:
+                meta = json.loads(cand.read_text(encoding="utf-8"))
+                break
+            except Exception:  # noqa: BLE001
+                pass
+        if meta is None:
+            return {"ok": False, "error": "插件不存在: " + pid}
+        names.append(meta.get("name") or pid)
+    try:  # 兜底：清单外的插件（如停用中的）追加末尾，避免丢序
+        known = set()
+        for dd in PLUGINS_DIR.iterdir():
+            for cand in (dd / "plugin.json", dd / "plugin.json.disabled"):
+                try:
+                    known.add(json.loads(cand.read_text(encoding="utf-8")).get("name") or dd.name)
+                    break
+                except Exception:  # noqa: BLE001
+                    pass
+        for nm in sorted(known):
+            if nm not in names:
+                names.append(nm)
+    except OSError:
+        pass
+    try:
+        Path(ORDER_PAYLOAD).write_text(json.dumps({"names": names}, ensure_ascii=False), encoding="utf-8")
+        Path(ORDER_APPLY).write_text(_APPLY_SRC, encoding="utf-8")
+    except OSError as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+    restarted = False
+    for unit in ("wb-pmorder", "wb-pmorder-%d" % int(time.time())):
+        try:
+            r = subprocess.run(
+                ["systemd-run", "--collect", "--unit=" + unit, "--on-active=2", "/bin/sh", "-c",
+                 "systemctl stop plugin_loader; sleep 1; python3 " + ORDER_APPLY + "; systemctl start plugin_loader"],
+                check=False, capture_output=True, timeout=8)
+            restarted = r.returncode == 0
+        except Exception:  # noqa: BLE001
+            restarted = False
+        if restarted:
+            break
+    return {"ok": True, "order": names, "restarting": restarted}
+
+
 class Plugin:
     async def plugins_list(self):
         return await asyncio.to_thread(plugins_state_sync)
 
     async def plugin_toggle(self, folder, enable):
         return await asyncio.to_thread(plugin_toggle_sync, folder, bool(enable))
+
+    async def plugin_reorder(self, order):
+        return await asyncio.to_thread(plugin_reorder_sync, list(order or []))
 
     async def _unload(self):
         return True

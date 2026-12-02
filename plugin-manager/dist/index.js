@@ -15,6 +15,7 @@ const definePlugin = (fn) => (...args) => fn(...args);
 
 const pluginsList = callable("plugins_list");
 const pluginToggle = callable("plugin_toggle");
+const pluginReorder = callable("plugin_reorder");
 
 const PLUGIN_TITLE = "插件管理器";
 
@@ -193,6 +194,7 @@ function PMPanel() {
     const [busy, setBusy] = SP_REACT.useState(null);
     const [confirm, setConfirm] = SP_REACT.useState(null);
     const [msg, setMsg] = SP_REACT.useState("");
+    const [sortMode, setSortMode] = SP_REACT.useState(false);
 
     const load = () => {
         setMsg("");
@@ -226,9 +228,30 @@ function PMPanel() {
         if (it.enabled && it.important) { setConfirm(it.id); return; }
         void doToggle(it, !it.enabled);
     };
+    const move = (idx, dir) => {
+        setItems((xs) => {
+            const j = idx + dir;
+            if (j < 0 || j >= xs.length) return xs;
+            const arr = xs.slice();
+            const t = arr[idx]; arr[idx] = arr[j]; arr[j] = t;
+            return arr;
+        });
+    };
+    const saveOrder = async () => {
+        setBusy("__order__");
+        try {
+            const r = await pluginReorder(items.map((x) => x.id));
+            if (r && r.ok) setMsg("排序已保存，2 秒后重启插件加载器生效…");
+            else setMsg((r && r.error) || "保存失败");
+        } catch (e) {
+            setMsg(String(e));
+        } finally {
+            setBusy(null);
+        }
+    };
 
     const cur = items.find((x) => x.id === sel) || items[0] || null;
-    const rows = items.map((it) => SP_JSX.jsxs("div", {
+    const rows = items.map((it, idx) => SP_JSX.jsxs("div", {
         style: {
             display: "flex", alignItems: "center", gap: 8,
             padding: "8px 10px", borderRadius: 9, cursor: "pointer", marginBottom: 6,
@@ -255,7 +278,12 @@ function PMPanel() {
                     whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"
                 }, children: "v" + (it.version || "?") + " · " + (it.author || "未知作者") + " · " + (it.enabled ? "已启用" : "已停用")})
             ]}),
-            confirm === it.id
+            sortMode
+                ? SP_JSX.jsxs("div", {style: {display: "flex", gap: 6, flexShrink: 0}, children: [
+                    SP_JSX.jsx(WbBtn, {disabled: idx === 0, onClick: () => move(idx, -1), children: "↑"}),
+                    SP_JSX.jsx(WbBtn, {disabled: idx === items.length - 1, onClick: () => move(idx, 1), children: "↓"})
+                ]})
+                : confirm === it.id
                 ? SP_JSX.jsxs("div", {style: {display: "flex", gap: 6, flexShrink: 0}, children: [
                     SP_JSX.jsx(WbBtn, {variant: "primary", busy: busy === it.id, onClick: () => void doToggle(it, false), children: "确认停用"}),
                     SP_JSX.jsx(WbBtn, {onClick: () => setConfirm(null), children: "取消"})
@@ -288,11 +316,17 @@ function PMPanel() {
                     SP_JSX.jsx(DFL.PanelSectionRow, {
                         children: SP_JSX.jsxs("div", {style: {display: "flex", gap: 8, alignItems: "center"}, children: [
                             SP_JSX.jsx(PluginIcon, {size: 15}),
-                            SP_JSX.jsx(WbBtn, {onClick: () => void load(), children: "刷新列表"})
+                            SP_JSX.jsx(WbBtn, {onClick: () => void load(), children: "刷新列表"}),
+                            sortMode
+                                ? SP_JSX.jsxs(SP_JSX.Fragment, {children: [
+                                    SP_JSX.jsx(WbBtn, {variant: "primary", busy: busy === "__order__", onClick: () => void saveOrder(), children: "保存排序"}),
+                                    SP_JSX.jsx(WbBtn, {onClick: () => setSortMode(false), children: "完成"})
+                                ]})
+                                : SP_JSX.jsx(WbBtn, {onClick: () => setSortMode(true), children: "排序模式"})
                         ]})
                     }),
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx("div", {style: netHint, children: "每一行是一个插件：关闭开关=彻底停用它的全部功能，打开即恢复（改配置并重启插件加载器，约 2 秒）。黄色=特别重要。"})
+                        children: SP_JSX.jsx("div", {style: netHint, children: "每一行是一个插件：关闭开关=彻底停用全部功能，打开即恢复；「排序模式」按 ↑↓ 调顺序，保存后侧边栏同步（重启加载器约 2 秒）。黄色=特别重要。"})
                     })
                 ]
             }),

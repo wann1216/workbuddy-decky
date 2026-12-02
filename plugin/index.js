@@ -33,6 +33,7 @@ const hostRollback = callable("host_rollback");
 const hostExec = callable("host_exec");
 const pluginsList = callable("plugins_list");
 const pluginToggle = callable("plugin_toggle");
+const pluginReorder = callable("plugin_reorder");
 
 const PLUGIN_TITLE = "WorkBuddy";
 const UPDATE_REPO = "wann1216/workbuddy-decky";
@@ -232,6 +233,7 @@ function WbPanel() {
     const [pmBusy, setPmBusy] = SP_REACT.useState(null);
     const [pmConfirm, setPmConfirm] = SP_REACT.useState(null);
     const [pmMsg, setPmMsg] = SP_REACT.useState("");
+    const [pmSort, setPmSort] = SP_REACT.useState(false);
     const [hostBusy, setHostBusy] = SP_REACT.useState(false);
     const [showQr, setShowQr] = SP_REACT.useState(false);
     const [showTiles, setShowTiles] = SP_REACT.useState(false);
@@ -560,10 +562,31 @@ function WbPanel() {
         if (it.enabled && it.important) { setPmConfirm(it.id); return; }
         void doToggle(it, !it.enabled);
     };
+    const pmMove = (idx, dir) => {
+        setPmItems((items) => {
+            const j = idx + dir;
+            if (j < 0 || j >= items.length) return items;
+            const arr = items.slice();
+            const t = arr[idx]; arr[idx] = arr[j]; arr[j] = t;
+            return arr;
+        });
+    };
+    const pmSaveOrder = async () => {
+        setPmBusy("__order__");
+        try {
+            const r = await pluginReorder(pmItems.map((x) => x.id));
+            if (r && r.ok) setPmMsg("排序已保存，2 秒后重启插件加载器生效…");
+            else setPmMsg((r && r.error) || "保存失败");
+        } catch (e) {
+            setPmMsg(String(e));
+        } finally {
+            setPmBusy(null);
+        }
+    };
 
     if (pmOpen) {
         const sel = pmItems.find((x) => x.id === pmSel) || pmItems[0] || null;
-        const rows = pmItems.map((it) => SP_JSX.jsxs("div", {
+        const rows = pmItems.map((it, idx) => SP_JSX.jsxs("div", {
             style: {
                 display: "flex", alignItems: "center", gap: 8,
                 padding: "8px 10px", borderRadius: 9, cursor: "pointer", marginBottom: 6,
@@ -590,7 +613,12 @@ function WbPanel() {
                         whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"
                     }, children: "v" + (it.version || "?") + " · " + (it.author || "未知作者") + " · " + (it.enabled ? "已启用" : "已停用")})
                 ]}),
-                pmConfirm === it.id
+                pmSort
+                    ? SP_JSX.jsxs("div", {style: {display: "flex", gap: 6, flexShrink: 0}, children: [
+                        SP_JSX.jsx(WbBtn, {disabled: idx === 0, onClick: () => pmMove(idx, -1), children: "↑"}),
+                        SP_JSX.jsx(WbBtn, {disabled: idx === pmItems.length - 1, onClick: () => pmMove(idx, 1), children: "↓"})
+                    ]})
+                    : pmConfirm === it.id
                     ? SP_JSX.jsxs("div", {style: {display: "flex", gap: 6, flexShrink: 0}, children: [
                         SP_JSX.jsx(WbBtn, {variant: "primary", busy: pmBusy === it.id, onClick: () => void doToggle(it, false), children: "确认停用"}),
                         SP_JSX.jsx(WbBtn, {onClick: () => setPmConfirm(null), children: "取消"})
@@ -624,11 +652,17 @@ function WbPanel() {
                             children: SP_JSX.jsxs("div", {style: {display: "flex", gap: 8, alignItems: "center"}, children: [
                                 SP_JSX.jsx(PluginIcon, {size: 15}),
                                 SP_JSX.jsx(WbBtn, {onClick: () => setPmOpen(false), children: "← 返回"}),
-                                SP_JSX.jsx(WbBtn, {onClick: () => void loadPm(), children: "刷新列表"})
+                                SP_JSX.jsx(WbBtn, {onClick: () => void loadPm(), children: "刷新列表"}),
+                                pmSort
+                                    ? SP_JSX.jsxs(SP_JSX.Fragment, {children: [
+                                        SP_JSX.jsx(WbBtn, {variant: "primary", busy: pmBusy === "__order__", onClick: () => void pmSaveOrder(), children: "保存排序"}),
+                                        SP_JSX.jsx(WbBtn, {onClick: () => setPmSort(false), children: "完成"})
+                                    ]})
+                                    : SP_JSX.jsx(WbBtn, {onClick: () => setPmSort(true), children: "排序模式"})
                             ]})
                         }),
                         SP_JSX.jsx(DFL.PanelSectionRow, {
-                            children: SP_JSX.jsx("div", {style: netHint, children: "每一行是一个插件：关闭开关=彻底停用它的全部功能，打开即恢复（改配置并重启插件加载器，约 2 秒）。黄色=特别重要。"})
+                            children: SP_JSX.jsx("div", {style: netHint, children: "每一行是一个插件：关闭开关=彻底停用全部功能，打开即恢复；「排序模式」按 ↑↓ 调顺序，保存后侧边栏同步（重启加载器约 2 秒）。黄色=特别重要。"})
                         })
                     ]
                 }),

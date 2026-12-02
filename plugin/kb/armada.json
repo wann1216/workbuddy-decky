@@ -915,7 +915,7 @@
         "decky"
       ],
       "symptom": "Decky 插件列表顺序不稳定/想把某个插件固定在最上面/想按自定义顺序排",
-      "cause": "顺序由 ~/homebrew/settings/loader.json 的 pluginOrder（按插件 plugin.json 的 name，不是目录名）控制；没列进去的插件由 loader 随意排、会漂。loader 运行中改文件有被内存旧值写回覆盖的风险（同 localconfig.vdf 坑）→ 必须 stop→写→start",
+      "cause": "顺序由 ~/homebrew/settings/loader.json 的 pluginOrder（按插件 plugin.json 的 name，不是目录名）控制；没列进去的插件由 loader 随意排、会漂。loader 运行中改文件有被内存旧值写回覆盖的风险（同 localconfig.vdf 坑）→ 必须 stop→写→start 插件管理器面板已内置「排序模式」（↑↓ 调整 + 保存排序 → 后端 plugin_reorder 写 loader.json，仍走 stop→写→start 窗口）；清单顺序=侧边栏顺序。",
       "steps": [
         {
           "cmd": "systemctl stop plugin_loader  # 停了再写，防退出写回覆盖",
