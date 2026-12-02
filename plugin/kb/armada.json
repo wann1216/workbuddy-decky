@@ -716,6 +716,53 @@
         }
       ],
       "verify": "重新打开应用，界面按 1920x1080 排版，不再裁切；画布放大倍数=1920/游戏分辨率（照片里元素异常大的倍率可反推画布）"
+    },
+    {
+      "id": "levelup-ui-style",
+      "title": "掌机应用界面统一成 LevelUp 风格（深色卡片 + 按屏宽缩放）",
+      "keywords": [
+        "levelup",
+        "风格",
+        "界面",
+        "深色",
+        "主题",
+        "字体",
+        "太小",
+        "太大",
+        "缩放",
+        "gtk",
+        "zenity",
+        "颜色",
+        "色板",
+        "卡片",
+        "dpi",
+        "x11",
+        "wayland",
+        "css"
+      ],
+      "symptom": "掌机应用界面和 LevelUp 不一致（配色/字号/圆角），或者字体忽大忽小（X11 下特别小、Wayland 下正常）",
+      "cause": "LevelUp 大厅的设计令牌在 levelup-src/levelup-814-work（或 lvgh 仓库）levelup-go/app/ui/lobby.css：默认 data-theme=dark，深色底 #16171b、卡片 #24272e、强调蓝 #0a84ff、文字 #f5f5f7/#a5aab6、绿 #4ade80，字号体系 u=屏宽/1280×1.18（1920 屏下正文 25px/标题 41px）。GTK 字体缩放在 X11 后端忽略 gtk-xft-dpi（只有 Wayland 认），所以跨后端必须用 CSS px 固定字号",
+      "steps": [
+        {
+          "cmd": "grep -n 'data-theme\\|--accent\\|--page-bg' <levelup>/levelup-go/app/ui/lobby.css | head",
+          "risk": "low",
+          "auto": false,
+          "note": "取 LevelUp 色板与比例体系（darkLobbyPalette 为默认主题）"
+        },
+        {
+          "cmd": "gtk.css: window{font-size:Npx} 固定字号；zenity 主题放 XDG_CONFIG_HOME 指向的 gtk-4.0/ 目录由启动脚本注入",
+          "risk": "low",
+          "auto": false,
+          "note": "作用域注入不影响系统其他 GTK 应用；libadwaita 应用另需 ADW_DEBUG_COLOR_SCHEME=prefer-dark"
+        },
+        {
+          "cmd": "python3 picker.py --measure",
+          "risk": "low",
+          "auto": true,
+          "note": "BananaNative 的 Gtk4 选择器自带排版自检（示例见 ~/Applications/BananaNative.AppDir/usr/share/banananative/）"
+        }
+      ],
+      "verify": "界面：深色卡片 + 蓝色焦点框 + 大按钮；X11/Wayland 下字号一致（正文约 25px）；选择器 --measure 报 fit: OK"
     }
   ]
 }
