@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Armada 掌机 · 桌面应用手柄适配速查</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 24px 48px;
+    background: #f5f7fa; color: #1f2933;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    line-height: 1.65;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: .3px; }
+  .sub { color: #66727e; font-size: 14px; margin-bottom: 26px; }
+  h2 { font-size: 18px; margin: 30px 0 12px; padding-left: 10px; border-left: 4px solid #2f6fdb; }
+  .cards { display: flex; gap: 14px; flex-wrap: wrap; }
+  .card {
+    flex: 1 1 230px; background: #fff; border: 1px solid #e2e8f0;
+    border-radius: 12px; padding: 16px 18px; box-shadow: 0 1px 3px rgba(20,40,80,.05);
+  }
+  .card .t { font-size: 13px; color: #66727e; margin-bottom: 6px; }
+  .card .ok { color: #137a4b; font-weight: 600; font-size: 16px; }
+  .card .d { font-size: 13px; color: #42505e; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 12px; overflow: hidden;
+          border: 1px solid #e2e8f0; font-size: 14px; }
+  th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #edf1f5; }
+  th { background: #eef3fb; color: #2b3b4d; font-weight: 600; width: 34%; }
+  tr:last-child td, tr:last-child th { border-bottom: none; }
+  code { background: #eef2f7; padding: 1px 6px; border-radius: 4px; font-size: 13px; color: #1c4b9c; }
+  .note { background: #fff8e8; border: 1px solid #f0dca8; border-radius: 10px; padding: 14px 18px;
+          font-size: 14px; color: #5a4718; }
+  ul { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 18px 16px 36px; margin: 0; font-size: 14px; }
+  li { margin: 5px 0; }
+  .foot { margin-top: 28px; font-size: 12px; color: #8b97a3; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Armada 掌机 · 桌面应用手柄适配</h1>
+  <div class="sub">Komi Store / Obsidian / 文件管理器(Dolphin)　·　2026-11-12 部署并实测通过</div>
+
+  <div class="cards">
+    <div class="card"><div class="t">界面语言</div><div class="ok">已中文化</div>
+      <div class="d">文件管理器显示「主文件夹」；Obsidian 为 zh-CN；Komi Store 桌面名已中文。</div></div>
+    <div class="card"><div class="t">文件管理器显示</div><div class="ok">已铺满不裁切</div>
+      <div class="d">窗口由 760×550 自适应到 1920×1080，抓图内容边界 1920×1073，四角无黑边。</div></div>
+    <div class="card"><div class="t">手柄按键</div><div class="ok">三款应用已适配</div>
+      <div class="d">打开应用自动切换为鼠标键盘模式，退出立即恢复纯手柄；触屏保持可用。</div></div>
+  </div>
+
+  <h2>手柄键位速查（只在这三款应用运行时生效）</h2>
+  <table>
+    <tr><th>右摇杆</th><td>移动鼠标</td></tr>
+    <tr><th>RT / LT</th><td>鼠标左键 / 右键</td></tr>
+    <tr><th>A / B</th><td>Enter（确认、打开） / Esc（返回、取消）</td></tr>
+    <tr><th>X / Y</th><td>Tab（切换焦点） / Space</td></tr>
+    <tr><th>十字键、左摇杆</th><td>方向键（列表 / 文件导航）</td></tr>
+    <tr><th>LB / RB</th><td>滚轮向下 / 向上</td></tr>
+    <tr><th>Start / Back</th><td>Home / End</td></tr>
+    <tr><th>背键 L4 / R4</th><td>PageUp / PageDown（翻页）</td></tr>
+    <tr><th>Guide（Steam 键）</th><td>呼出 Steam 菜单（已修复：同时透传给 Steam 手柄 + 保留 dbus）</td></tr>
+  </table>
+
+  <h2>行为说明</h2>
+  <div class="note">
+    系统预装的 <strong>inputplumber</strong> 原本只输出虚拟手柄，Steam Game Mode 又占用了它，
+    所以这三款 Linux 桌面应用收不到按键。现在由守护进程检测应用进程，运行时临时增补
+    <code>mouse</code> + <code>keyboard</code> 目标并加载桌面映射，退出即恢复
+    <code>deck-uhid</code> + 默认 profile。<strong>RDR2 等 Steam 游戏完全不受影响</strong>；
+    触摸屏是独立输入设备，不在接管范围内，<strong>触屏照常可用</strong>。
+  </div>
+
+  <h2>Steam 键修复说明</h2>
+  <div class="note">
+    桌面应用里按 Steam 键原本弹不出菜单，原因是桌面 profile 把 Guide 独占成了
+    <code>dbus: ui_guide</code>——inputplumber 的规则是「profile 里列出的事件不再透传」，
+    于是 Steam 手柄收不到 Guide；而本机 <code>com.valvesoftware.Steam</code> 服务不存在、
+    Steam 二进制也完全不订阅 dbus 信号，这个事件等于被吞掉。
+    <br><br>
+    修法是让 Guide <strong>同时输出到两个目标</strong>：透传给 Steam 手柄（菜单由此弹出）
+    + 保留 dbus（兼容其它场合）。View/Back 与 Start 也一并加了手柄透传。
+  </div>
+
+  <h2>验收记录</h2>
+  <ul>
+    <li>Dolphin：<code>LC_ALL=zh_CN.UTF-8</code>，标题「主文件夹 — Dolphin」，窗口 1920×1080 且内容铺满。</li>
+    <li>Obsidian：检测到 <code>desktop_apps=['obsidian']</code> 并自动切换，进程带 <code>--lang=zh-CN</code>。</li>
+    <li>Komi Store：检测到 <code>desktop_apps=['komi']</code> 并自动切换。</li>
+    <li>退出后自动恢复 <code>deck-uhid</code> + <code>default.yaml</code>，服务 <code>enabled + active</code> 开机自启。</li>
+    <li>触屏 <code>generic ft5x06</code> 仍为独立 event4；inputplumber 只接管 event3 / event5。</li>
+    <li>Steam 键：桌面 profile 的 Guide 已改为双输出，现场实测菜单可正常弹出。</li>
+  </ul>
+
+  <div class="foot">配置文件位于掌机 <code>~/.config/inputplumber/profiles/</code>、<code>~/.local/bin/</code> 与 <code>~/.config/systemd/user/</code>；备份在 <code>~/.local/state/armada-deploy-backup-20261112-100315/</code>。</div>
+</div>
+</body>
+</html>

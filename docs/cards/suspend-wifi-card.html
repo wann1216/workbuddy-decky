@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Armada 掌机 · 休眠唤醒与 WiFi 保活配置卡</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:32px 24px 48px; background:#f5f7fa; color:#1f2933;
+    font-family:-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; line-height:1.65; }
+  .wrap { max-width:880px; margin:0 auto; }
+  h1 { font-size:26px; margin:0 0 6px; letter-spacing:.3px; }
+  .sub { color:#66727e; font-size:14px; margin-bottom:26px; }
+  h2 { font-size:18px; margin:30px 0 12px; padding-left:10px; border-left:4px solid #2f6fdb; }
+  .cards { display:flex; gap:14px; flex-wrap:wrap; }
+  .card { flex:1 1 230px; background:#fff; border:1px solid #e2e8f0; border-radius:12px;
+    padding:16px 18px; box-shadow:0 1px 3px rgba(20,40,80,.05); }
+  .card .t { font-size:13px; color:#66727e; margin-bottom:6px; }
+  .card .ok { color:#137a4b; font-weight:600; font-size:16px; }
+  .card .d { font-size:13px; color:#42505e; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; background:#fff; border-radius:12px; overflow:hidden;
+    border:1px solid #e2e8f0; font-size:14px; }
+  th,td { padding:10px 14px; text-align:left; border-bottom:1px solid #edf1f5; vertical-align:top; }
+  th { background:#eef3fb; color:#2b3b4d; font-weight:600; width:32%; }
+  tr:last-child td,tr:last-child th { border-bottom:none; }
+  code { background:#eef2f7; padding:1px 6px; border-radius:4px; font-size:12.5px; color:#1c4b9c;
+    word-break:break-all; }
+  .note { background:#fff8e8; border:1px solid #f0dca8; border-radius:10px; padding:14px 18px;
+    font-size:14px; color:#5a4718; }
+  .good { background:#eefaf3; border:1px solid #bfe6cf; border-radius:10px; padding:14px 18px;
+    font-size:14px; color:#1c5c3c; }
+  ul { margin:8px 0 0; padding-left:22px; }
+  li { margin:5px 0; }
+  .foot { margin-top:28px; color:#8794a1; font-size:12.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>休眠唤醒 &amp; WiFi 保活配置卡</h1>
+  <div class="sub">ArmadaOS / AYN Odin2 Portal · 2026-11-12 部署并受控实验验证</div>
+
+  <div class="cards">
+    <div class="card"><div class="t">电源键唤不醒</div><div class="ok">已从机制上消除</div>
+      <div class="d">切回官方 <code>fake</code> 假休眠，唤醒按键由 fake-suspend 独占，不再转发 Steam</div></div>
+    <div class="card"><div class="t">休眠期间联网</div><div class="ok">实测 22/22 全程通</div>
+      <div class="d">SSH 连续可连、WiFi 保持 <code>connected:B109</code>、IP 不变、网关 0% 丢包</div></div>
+    <div class="card"><div class="t">触屏 / 手柄</div><div class="ok">完好</div>
+      <div class="d">无 <code>evtest --grab</code> 残留，event4 触屏 / event5 手柄 / inputplumber active</div></div>
+  </div>
+
+  <h2>根因</h2>
+  <table>
+    <tr><th>触发条件</th><td><code>/etc/armada/sleep.conf</code> 不存在 → <code>device-env</code> 默认 <code>ARMADA_SUSPEND_MODE=s2idle</code> → 走真休眠。<code>fake-suspend</code> 首行注释即写着 <em>"Real suspend hangs this SoC"</em>。</td></tr>
+    <tr><th>① SSH 全断</th><td>s2idle 冻结 CPU，网络栈不工作；WiFi 芯片只做 ARP offload 应答，所以邻居表看似 REACHABLE 但 TCP 全闭、WOL 也唤不醒。</td></tr>
+    <tr><th>② WiFi 变砖</th><td>ath12k 固件进 WoWLAN，resume 时 <code>wiphy_resume -108 (ESHUTDOWN)</code>。日志里两次 <code>wifi not connected → reset driver</code>，只能 PCI unbind/bind 后重连 —— 这就是"休眠自动关 WiFi"的真相。</td></tr>
+    <tr><th>③ 按键又被睡回去</th><td>唤醒短按被 <code>powerbuttond</code> 判成 <code>shortpowerpress</code> 转发 Steam。11-09 打的 <code>last-resume</code> + 6 秒 grace 补丁因按键早于 <code>ExecStartPost</code> 写时间戳（时序竞争）时灵时不灵。</td></tr>
+  </table>
+
+  <h2>实际改动</h2>
+  <table>
+    <tr><th>切换 sleep 模式</th><td>走官方 RPC <code>/run/armada/control.sock</code> 调 <code>set_sleep_mode=fake</code>，自动写 <code>/etc/armada/sleep.conf</code> 并创建 <code>/etc/NetworkManager/ignore-sleep</code>（NM 二进制原生支持，休眠不关网）。</td></tr>
+    <tr><th>fake 假休眠做什么</th><td>关屏 / 静音 / 只冻结 <code>app.slice</code>，<strong>不冻结内核与系统服务</strong>；<code>suspend_radios</code>（<code>rfkill block wifi</code>）已被官方注释；用 <code>evtest --grab</code> 独占电源键，唤醒按键根本不到 powerbuttond / Steam。</td></tr>
+    <tr><th>WiFi 配套</th><td>三份 <code>wifi.powersave=2</code> + <code>power_save off</code> 保持；删掉 <code>wifi-keepalive.sh</code> 里无效的 <code>iw phy0 wowlan enable</code>（本机是 phy1，phy0 不存在，且 WoWLAN 正是 -108 诱因）；WoWLAN 保持 disabled。</td></tr>
+    <tr><th>禁用多余服务</th><td><code>armada-wifi-resume.service</code> 由 <code>suspend.target</code> 拉起，假休眠期间会跑 rescan / <code>nmcli radio wifi on</code> 扰动网络 → 已 disable。</td></tr>
+    <tr><th>持久化</th><td><code>device-quirks.service</code> 开机按 <code>sleep.conf</code> 重刷 <code>ignore-sleep</code>，重启后仍生效。官方注释：<em>"fake-suspend keeps wifi associated"</em>。</td></tr>
+  </table>
+
+  <h2>受控实验（决定性证据）</h2>
+  <div class="good">
+    用 <code>systemd-run --no-block --collect</code> 触发真正的 <code>systemctl suspend</code>；
+    期间 <code>fake-suspend status = suspended</code>、<code>systemd-suspend.service = activating</code>，
+    而<strong>本机 SSH 探测 22/22 全部 OK</strong>，WiFi 始终 <code>connected:B109</code>、
+    IP <code>192.168.3.47/24</code> 不变、ping 网关 0% 丢包。
+    唤醒后日志完整：<code>entering fake suspend → display off → froze app.slice →
+    waiting for wake (power key /dev/input/event0) → wake (flag) → display on (gamescope)</code>。
+  </div>
+
+  <h2>需要你知道的</h2>
+  <div class="note">
+    <strong>代价</strong>：假休眠不冻结 CPU，续航会下降（屏幕仍按 Steam 的 idle 设置关闭）。
+    这是"休眠期间还要联网"的必然取舍 —— 真休眠下内核冻结，SSH 在物理上不可能通。<br>
+    <strong>回退</strong>：RPC <code>set_sleep_mode=s2idle</code> +
+    <code>sudo systemctl enable armada-wifi-resume.service</code>。
+    备份在掌机 <code>~/.local/state/armada-sleep-fix-20261112-142029/</code>。
+  </div>
+
+  <h2>顺带：超凡双生的 NPU 起作用了吗</h2>
+  <div class="note">
+    <strong>没有。</strong>对照 RDR2 与 960990 的 <code>layer-*.log</code>，两边都只有
+    <code>Vela NPU layer: loaded v11</code> / <code>device created (dma-buf import on)</code>，
+    没有任何推理记录；960990 那 7 行还是上轮跑启动链单元测试产生的，游戏并没真正进。
+    实际超分是 OptiScaler 的 <code>Dx11Upscaler=sgsr2_12</code> / <code>Dx12Upscaler=sgsr3</code>
+    + <code>OPTI_SGSR3_STUDENT=1</code>（<strong>GPU 侧</strong>）；<code>VELA_NPU=1</code> 只是挂上了
+    NPU 的 Vulkan layer，但游戏 <code>kind=any / no_inputs / DX11</code> 没有 FSR4 输入点，NPU 无从接管。
+    确定生效的是 GPU 超分 + LSFG 2x 插帧。
+  </div>
+
+  <div class="foot">
+    部署 <code>sleep_fix.sh</code> · 实验 <code>sleep_experiment2.sh</code> · 体检 <code>sleep_health.sh</code>；
+    诊断输出 <code>sleep_probe*.out</code>。技能文档 <code>armada-suspend-wake</code> 已重写，fake 方案列为首选。
+  </div>
+</div>
+</body>
+</html>

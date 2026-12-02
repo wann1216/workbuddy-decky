@@ -811,4 +811,9 @@ mkdir -p ~/.workbuddy/skills && cp -r /tmp/wbd/skills/armada-handheld ~/.workbud
 - `docs/ARMADA-KNOWLEDGE.md` — 掌机知识库（备份策略、插件机制、系统更新等）
 - `docs/workbuddy-panel-preview.html` — 面板 UI 效果（Vela 设计语言）
 - `docs/scan-page-preview.html` — 手机扫码当键盘的页面效果
+- `docs/cards/` — 掌机运维速查卡
+  - `gamepad-cheatsheet.html` — 桌面应用手柄适配速查
+  - `suspend-wifi-card.html` — 休眠唤醒与 WiFi 保活配置卡
+  - `optimization-overview.html` — 掌机优化工作总览
+  - `optimization-backup-2026-11-20.md` — 2026-11-20 优化与备份记录
 

@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>掌机优化工作总览</title>
+<style>
+  :root{
+    --bg:#f5f7fa; --card:#fff; --ink:#1f2933; --muted:#6b7280;
+    --line:#e5e9f0; --accent:#2563eb; --green:#16a34a; --amber:#d97706; --red:#dc2626;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+       background:var(--bg);color:var(--ink);line-height:1.6;padding:24px}
+  .wrap{max-width:1080px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:14px;margin-bottom:20px}
+  .status{display:inline-flex;gap:8px;align-items:center;background:#ecfdf5;color:var(--green);
+          border:1px solid #bbf7d0;border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+  .status .dot{width:8px;height:8px;border-radius:50%;background:var(--green)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px;
+        box-shadow:0 1px 2px rgba(0,0,0,.03)}
+  .card h2{font-size:17px;margin:0 0 12px;display:flex;align-items:center;gap:8px}
+  .card h2 .tag{font-size:11px;font-weight:600;color:#fff;background:var(--accent);border-radius:6px;padding:2px 8px}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12.5px;background:#fafbfc}
+  code{background:#f1f5f9;padding:1px 6px;border-radius:5px;font-size:12.5px;font-family:ui-monospace,Menlo,monospace}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .pill{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;font-weight:600}
+  .ok{background:#dcfce7;color:var(--green)} .warn{background:#fef3c7;color:var(--amber)} .bad{background:#fee2e2;color:var(--red)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:760px){.grid2{grid-template-columns:1fr}}
+  ul{margin:6px 0;padding-left:20px} li{margin:3px 0}
+  .muted{color:var(--muted);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>掌机优化工作总览</h1>
+  <div class="sub">AYANEO Odin2 Portal · ArmadaOS (SteamOS 系, aarch64) · 工作区 <code>2026-11-06-07-09-21</code></div>
+  <div class="status"><span class="dot"></span> 掌机在线 · wann.local / 192.168.3.47 · Steam 会话 active · 最后更新 2026-11-13 08:30</div>
+
+  <!-- 一、连接通道 -->
+  <div class="card">
+    <h2><span class="tag">通道</span>连接与远程执行</h2>
+    <table>
+      <tr><th style="width:30%">用途</th><th>文件 / 命令</th></tr>
+      <tr><td>定位掌机 IP</td><td><code>armada_ip.sh</code> — 按 MAC <code>00:03:7F:67:75:64</code> 严格判定，避免误连 MANGMI AirX(192.168.3.20)</td></tr>
+      <tr><td>远程执行脚本</td><td><code>odin_bash.sh &lt;脚本&gt;</code> — base64 走 stdin，绕过 scp 限制与 SSH 128KB 单参数上限</td></tr>
+      <tr><td>远程单命令</td><td><code>odin_ssh.sh "命令"</code> 或 <code>odin_ssh.sh sudo "命令"</code></td></tr>
+      <tr><td>SSH 密钥</td><td><code>/home/user/WorkBuddy/2026-11-03-08-59-02/odin_key</code>（用户 <code>armada@</code>，sudo 密码 <code>armada</code>）</td></tr>
+      <tr><td>直连（mDNS 稳时）</td><td><code>ssh -i &lt;key&gt; armada@wann.local</code></td></tr>
+    </table>
+    <p class="muted">注意：有线/ WiFi 跨段隔离时 ARP 表不刷新，<code>armada_ip.sh</code> 的 MAC 过滤可能漏掉有效 IP；此时直接连 <code>wann.local</code> 即可（mDNS 解析正常）。</p>
+  </div>
+
+  <!-- 二、工作流成果 -->
+  <div class="card">
+    <h2><span class="tag">成果</span>工作流与交付物（按时间）</h2>
+    <table>
+      <tr><th style="width:14%">日期</th><th style="width:26%">主题</th><th>交付 / 关键文件</th><th style="width:12%">状态</th></tr>
+      <tr><td>11-06~11-09</td><td>基础环境 / swapfile / RDR2 Vela+LSFG / 三应用中文手柄满屏 / Steam Guide / 超凡双生 Vela+LSFG / 休眠唤醒 fake / NPU 负载</td><td>掌机 <code>~/README-掌机优化备份.md</code> 第 1~47 节；技能沉淀</td><td><span class="pill ok">已完成</span></td></tr>
+      <tr><td>11-12 15:36</td><td>Waydroid 僵冻结 → LevelUp 打不开</td><td>启动器 v5.1 + <code>levelup-container-recover.sh</code>；README 第四十九节</td><td><span class="pill ok">已完成</span></td></tr>
+      <tr><td>11-12 16:06</td><td>LevelUp 转圈（Steam 过渡页盖 Waydroid）</td><td>启动器 v5.2（链路口健壮化）；README 第五十节；网络只读诊断（DeckyClash mihomo TUN 为卡顿真凶，按用户要求未动）</td><td><span class="pill ok">已完成</span></td></tr>
+      <tr><td>11-12 16:25</td><td>桌面模式显示会话绑定（gamescope-0 死 socket）</td><td><code>waydroid-session-start.sh</code> 自适应 wrapper；README 第五十一节</td><td><span class="pill ok">已完成</span></td></tr>
+      <tr><td>11-12 17:12</td><td>Steam 库 LevelUp 条目「删除重建」</td><td>保留条目 + 重写 <code>~/.local/bin/LevelUp</code> 为 v6（自适应显示）；VDF 解析器证明逐字节等价；README 第五十二节</td><td><span class="pill ok">已完成</span></td></tr>
+      <tr><td>11-13 08:20</td><td>超凡双生(960990) ResolutionOverride2 被回写</td><td>停会话→改 <code>localconfig.vdf</code> 960990 节点 <code>Default→960x540</code>→重启会话；<code>vela_enable.py --check</code> 权威确认已恢复</td><td><span class="pill ok">已完成</span></td></tr>
+    </table>
+  </div>
+
+  <!-- 三、回退点 -->
+  <div class="card">
+    <h2><span class="tag">回退</span>关键回退点（Rollback）</h2>
+    <table>
+      <tr><th style="width:30%">对象</th><th>备份位置</th></tr>
+      <tr><td>LevelUp 启动器</td><td>掌机 <code>~/.local/bin/LevelUp.v4.bak-*</code> / <code>.v5.1.bak-*</code> / <code>.v5.2.bak-*</code></td></tr>
+      <tr><td>Steam localconfig.vdf</td><td>掌机 <code>~/.local/share/Steam/userdata/394548550/config/localconfig.vdf.bak-*</code>（含 <code>bak-res960-20261113</code>）</td></tr>
+      <tr><td>waydroid-session.service</td><td>掌机 <code>~/.config/systemd/user/waydroid-session.service.bak-20261112-1620</code></td></tr>
+      <tr><td>掌机 README</td><td>每节追加前自动 <code>.bak-YYYYMMDD-HHMM</code></td></tr>
+      <tr><td>桌面 armada 资料</td><td>本机回收站（11-12 清理时 <code>gio trash</code> 分批，非 rm）</td></tr>
+    </table>
+  </div>
+
+  <!-- 四、配置卡 -->
+  <div class="card">
+    <h2><span class="tag">速查</span>配置速查卡（HTML，可浏览器打开）</h2>
+    <ul>
+      <li><a href="超凡双生-Vela-LSFG配置卡.html">超凡双生-Vela-LSFG配置卡.html</a> — 960990 超分+插帧配置要点</li>
+      <li><a href="手柄适配速查卡.html">手柄适配速查卡.html</a> — inputplumber 桌面模式映射</li>
+      <li><a href="休眠唤醒与WiFi保活配置卡.html">休眠唤醒与WiFi保活配置卡.html</a> — fake 假休眠 + 保 WiFi 配置</li>
+    </ul>
+  </div>
+
+  <!-- 五、本机脚本/报告索引 -->
+  <div class="card">
+    <h2><span class="tag">索引</span>本机成果目录</h2>
+    <div class="grid2">
+      <div>
+        <p><b>shortcut-rebuild-20261112/</b>（第52节）</p>
+        <ul class="muted">
+          <li><code>LevelUp.v6</code> — v6 自适应显示启动器</li>
+          <li><code>README-第五十二节.md</code> / <code>README-掌机优化备份.md</code>（220522B/3361行/含52节）</li>
+          <li><code>LevelUp-库条目重建与v6启动器报告-20261112.md</code></li>
+          <li><code>vdf_tool.py</code> / <code>prove_equiv.py</code>（VDF 解析与等价证明）</li>
+          <li><code>levelup_v6_e2e*</code> — v6 端到端验收</li>
+        </ul>
+      </div>
+      <div>
+        <p><b>levelup-scripts-20261112/</b>（第49~51节）</p>
+        <ul class="muted">
+          <li><code>LevelUp</code> / <code>LevelUp.v5</code> / <code>LevelUp.v5.2</code></li>
+          <li><code>LevelUp-转圈复发诊断报告-20261112.md</code></li>
+          <li><code>LevelUp-桌面模式对比与会话绑定修复-20261112.md</code></li>
+          <li><code>LevelUp-Waydroid僵冻结修复报告-20261112.md</code></li>
+          <li><code>README-第四十九/五十/五十一节.md</code></li>
+        </ul>
+      </div>
+      <div>
+        <p><b>desktop-archive-20261112/</b>（第48节）</p>
+        <ul class="muted">
+          <li>桌面 armada 资料归档 + 清理清单</li>
+          <li><code>README-第四十八节.md</code></li>
+        </ul>
+      </div>
+      <div>
+        <p><b>armada_levelup/</b>（11-11 旧版）</p>
+        <ul class="muted">
+          <li>LevelUp v4 早期版本与截图（历史参考）</li>
+        </ul>
+        <p><b>根目录散件</b></p>
+        <ul class="muted">
+          <li><code>beyond_*.sh/.out</code> — 超凡双生探针/部署</li>
+          <li><code>backup_*.sh/.out</code> — 掌机 README 备份编排</li>
+          <li><code>armada-desktop-input.*</code> — 桌面输入适配守护</li>
+          <li><code>shots/</code> <code>spinner-shots/</code> — 诊断截图</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 六、技能 -->
+  <div class="card">
+    <h2><span class="tag">技能</span>已沉淀的可复用技能（~/.workbuddy/skills）</h2>
+    <ul>
+      <li><code>armada-waydroid-recovery</code> — Waydroid 冻结/FROZEN 冷启动修复</li>
+      <li><code>armada-levelup-waydroid-tune</code> — LevelUp 转圈/显示绑定/库条目</li>
+      <li><code>armada-vela-lsfg-game-setup</code> — Vela 超分 + LSFG 插帧配置</li>
+      <li><code>armada-inputplumber-desktop-pad</code> — 桌面应用手柄/中文适配</li>
+      <li><code>armada-suspend-wake</code> — fake 假休眠 + 保 WiFi</li>
+      <li><code>armada-compose-fullscreen</code> / <code>armada-electron-ui-tune</code> / <code>armada-handheld-perf</code></li>
+    </ul>
+  </div>
+
+  <p class="muted" style="text-align:center;margin-top:8px">本索引为只读导航，不移动/不删除任何工作区文件。远程配置以掌机实际状态为准。</p>
+</div>
+</body>
+</html>
