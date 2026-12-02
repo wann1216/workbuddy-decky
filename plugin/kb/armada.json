@@ -763,6 +763,48 @@
         }
       ],
       "verify": "界面：深色卡片 + 蓝色焦点框 + 大按钮；X11/Wayland 下字号一致（正文约 25px）；选择器 --measure 报 fit: OK"
+    },
+    {
+      "id": "decky-plugin-toggle",
+      "title": "彻底停用/启用某个 Decky 插件（loader 无原生开关）",
+      "keywords": [
+        "插件",
+        "停用",
+        "禁用",
+        "启用",
+        "关闭",
+        "开关",
+        "decky",
+        "plugin_loader",
+        "plugin.json",
+        "热重载",
+        "不生效",
+        "管理器",
+        "unload"
+      ],
+      "symptom": "想关掉某个 Decky 插件的全部功能；或改了插件目录后 loader 没反应（以为会热重载）；或在插件里管理插件时读到 0 个/找不到插件",
+      "cause": "decky_loader 3.3.1 只在启动时扫描各插件目录的 plugin.json，运行中改名/增删无热卸载（旧实例继续跑）。loader 以 root 运行，~ 解析成 /root。加载器无原生禁用开关（loader.json 只有 pluginOrder）",
+      "steps": [
+        {
+          "cmd": "mv ~/homebrew/plugins/<名>/plugin.json ~/homebrew/plugins/<名>/plugin.json.disabled  # 停用；改回即启用",
+          "risk": "medium",
+          "auto": false,
+          "note": "改名只是不被下次加载；正在跑的实例要重启才停"
+        },
+        {
+          "cmd": "systemd-run --collect --unit=wb-pmtoggle --on-active=2 systemctl restart plugin_loader",
+          "risk": "medium",
+          "auto": false,
+          "note": "从插件进程内发起时必须用 systemd-run 延迟+独立 cgroup，否则重启会把未返回的调用一起杀掉"
+        },
+        {
+          "cmd": "journalctl -u plugin_loader | grep -E 'Loaded |Unloaded '",
+          "risk": "low",
+          "auto": false,
+          "note": "验证加载/卸载；INFO 级"
+        }
+      ],
+      "verify": "停用后 journal 无该插件 Loaded、其后台任务停止（可用心跳文件法）；清单里 enabled=false；启用后 Loaded 回来"
     }
   ]
 }

@@ -31,6 +31,8 @@ const autoUpdateRun = callable("auto_update_run");
 const hostJobs = callable("host_jobs");
 const hostRollback = callable("host_rollback");
 const hostExec = callable("host_exec");
+const pluginsList = callable("plugins_list");
+const pluginToggle = callable("plugin_toggle");
 
 const PLUGIN_TITLE = "WorkBuddy";
 const UPDATE_REPO = "wann1216/workbuddy-decky";
@@ -194,6 +196,16 @@ function WbToggleRow({label, description, checked, disabled = false, busy = fals
     });
 }
 
+function PluginIcon({size = 13, color = "#38bdf8"}) {
+    return SP_JSX.jsx("svg", {
+        viewBox: "0 0 384 512", width: Math.round(size * 384 / 512), height: size,
+        fill: color, style: {verticalAlign: "-2px", flexShrink: 0},
+        children: SP_JSX.jsx("path", {
+            d: "M320,32a32,32,0,0,0-64,0v96h64Zm48,128H16A16,16,0,0,0,0,176v32a16,16,0,0,0,16,16H32v32A160.07,160.07,0,0,0,160,412.8V512h64V412.8A160.07,160.07,0,0,0,352,256V224h16a16,16,0,0,0,16-16V176A16,16,0,0,0,368,160ZM128,32a32,32,0,0,0-64,0v96h64Z"
+        })
+    });
+}
+
 function WbPanel() {
     const [messages, setMessages] = SP_REACT.useState([]);
     const [history, setHistory] = SP_REACT.useState([]);
@@ -213,6 +225,12 @@ function WbPanel() {
     const [inboxErr, setInboxErr] = SP_REACT.useState(null);
     const [jobs, setJobs] = SP_REACT.useState([]);
     const [hostMsg, setHostMsg] = SP_REACT.useState("");
+    const [pmOpen, setPmOpen] = SP_REACT.useState(false);
+    const [pmItems, setPmItems] = SP_REACT.useState([]);
+    const [pmSel, setPmSel] = SP_REACT.useState(null);
+    const [pmBusy, setPmBusy] = SP_REACT.useState(null);
+    const [pmConfirm, setPmConfirm] = SP_REACT.useState(null);
+    const [pmMsg, setPmMsg] = SP_REACT.useState("");
     const [hostBusy, setHostBusy] = SP_REACT.useState(false);
     const [showQr, setShowQr] = SP_REACT.useState(false);
     const [showTiles, setShowTiles] = SP_REACT.useState(false);
@@ -509,6 +527,147 @@ function WbPanel() {
         return "当前 v" + (upd.current || "?") + " · 最新 v" + (upd.latest || "?") + tail;
     })();
 
+    // ---- 插件管理器 ----
+    const loadPm = () => {
+        setPmMsg("");
+        return pluginsList().then((r) => {
+            const items = (r && r.ok && r.items) || [];
+            setPmItems(items);
+            setPmSel((cur) => (items.some((x) => x.id === cur) ? cur : (items[0] ? items[0].id : null)));
+        }).catch((e) => setPmMsg(String(e)));
+    };
+    const openPm = () => { setPmConfirm(null); setPmOpen(true); void loadPm(); };
+    const doToggle = async (it, enable) => {
+        setPmConfirm(null);
+        setPmBusy(it.id);
+        try {
+            const r = await pluginToggle(it.id, enable);
+            if (r && r.ok) {
+                setPmItems((items) => items.map((x) => (x.id === it.id ? Object.assign({}, x, {enabled: enable}) : x)));
+                setPmMsg((enable ? "已启用 " : "已停用 ") + it.name + "，2 秒后重启插件加载器生效…");
+            } else {
+                setPmMsg((r && r.error) || "操作失败");
+            }
+        } catch (e) {
+            setPmMsg(String(e));
+        } finally {
+            setPmBusy(null);
+        }
+    };
+    const onSwitchClick = (it) => {
+        setPmSel(it.id);
+        if (it.enabled && it.important) { setPmConfirm(it.id); return; }
+        void doToggle(it, !it.enabled);
+    };
+
+    if (pmOpen) {
+        const sel = pmItems.find((x) => x.id === pmSel) || pmItems[0] || null;
+        const rows = pmItems.map((it) => SP_JSX.jsxs("div", {
+            style: {
+                display: "flex", alignItems: "center", gap: 8,
+                padding: "8px 10px", borderRadius: 9, cursor: "pointer", marginBottom: 6,
+                background: pmSel === it.id ? "rgba(26,159,255,0.16)" : "rgba(255,255,255,0.05)",
+                border: pmSel === it.id ? "1px solid rgba(56,189,248,0.65)" : "1px solid rgba(255,255,255,0.10)"
+            },
+            onClick: () => setPmSel(it.id),
+            onMouseEnter: () => setPmSel(it.id),
+            children: [
+                SP_JSX.jsxs("div", {style: {flex: 1, minWidth: 0}, children: [
+                    SP_JSX.jsxs("div", {style: {
+                        fontSize: 12.5, fontWeight: 700,
+                        color: it.important ? "#ffd166" : "#ffffff",
+                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"
+                    }, children: [
+                        it.name,
+                        it.important ? SP_JSX.jsx("span", {style: {
+                            marginLeft: 6, fontSize: 9.5, fontWeight: 700, color: "#1c1e24",
+                            background: "#ffd166", borderRadius: 7, padding: "1px 6px"
+                        }, children: "★ 特别重要"}) : null
+                    ]}),
+                    SP_JSX.jsx("div", {style: {
+                        fontSize: 10.5, color: it.enabled ? "#94a3b8" : "#64748b", marginTop: 2,
+                        whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"
+                    }, children: "v" + (it.version || "?") + " · " + (it.author || "未知作者") + " · " + (it.enabled ? "已启用" : "已停用")})
+                ]}),
+                pmConfirm === it.id
+                    ? SP_JSX.jsxs("div", {style: {display: "flex", gap: 6, flexShrink: 0}, children: [
+                        SP_JSX.jsx(WbBtn, {variant: "primary", busy: pmBusy === it.id, onClick: () => void doToggle(it, false), children: "确认停用"}),
+                        SP_JSX.jsx(WbBtn, {onClick: () => setPmConfirm(null), children: "取消"})
+                    ]})
+                    : SP_JSX.jsx(WbBtn, {
+                        variant: "tile", active: it.enabled, busy: pmBusy === it.id,
+                        style: {padding: "6px 8px", flexShrink: 0},
+                        onClick: () => onSwitchClick(it),
+                        children: SP_JSX.jsx("div", {style: {
+                            width: 36, height: 20, borderRadius: 10, padding: 2, boxSizing: "border-box",
+                            display: "flex", alignItems: "center",
+                            justifyContent: it.enabled ? "flex-end" : "flex-start",
+                            background: it.enabled ? "#38bdf8" : "rgba(255,255,255,0.18)",
+                            border: it.enabled ? "1px solid rgba(255,255,255,0.45)" : "1px solid rgba(255,255,255,0.16)"
+                        }, children: SP_JSX.jsx("div", {style: {
+                            width: 14, height: 14, borderRadius: "50%", background: "#ffffff",
+                            boxShadow: "0 1px 2px rgba(0,0,0,0.35)"
+                        }})})
+                    })
+            ]
+        }, it.id));
+        return SP_JSX.jsxs(SP_JSX.Fragment, {
+            children: [
+                SP_JSX.jsx("style", {children: WB_CSS}),
+                SP_JSX.jsx("div", {style: {height: "6px", flexShrink: 0}}),
+                SP_JSX.jsxs(DFL.PanelSection, {
+                    title: "插件管理器",
+                    children: [
+                        SP_JSX.jsx(DFL.PanelSectionRow, {
+                            style: {paddingBottom: "6px"},
+                            children: SP_JSX.jsxs("div", {style: {display: "flex", gap: 8, alignItems: "center"}, children: [
+                                SP_JSX.jsx(PluginIcon, {size: 15}),
+                                SP_JSX.jsx(WbBtn, {onClick: () => setPmOpen(false), children: "← 返回"}),
+                                SP_JSX.jsx(WbBtn, {onClick: () => void loadPm(), children: "刷新列表"})
+                            ]})
+                        }),
+                        SP_JSX.jsx(DFL.PanelSectionRow, {
+                            children: SP_JSX.jsx("div", {style: netHint, children: "每一行是一个插件：关闭开关=彻底停用它的全部功能，打开即恢复（改配置并重启插件加载器，约 2 秒）。黄色=特别重要。"})
+                        })
+                    ]
+                }),
+                SP_JSX.jsxs(DFL.PanelSection, {
+                    title: "已安装的插件（" + pmItems.length + "）",
+                    children: pmItems.length
+                        ? rows
+                        : SP_JSX.jsx(DFL.PanelSectionRow, {children: SP_JSX.jsx("div", {style: hintStyle, children: "没有发现插件"})})
+                }),
+                SP_JSX.jsxs(DFL.PanelSection, {
+                    title: "插件介绍",
+                    children: [
+                        SP_JSX.jsx(DFL.PanelSectionRow, {
+                            children: SP_JSX.jsxs("div", {style: {
+                                background: "rgba(255,255,255,0.05)", borderRadius: 9,
+                                border: "1px solid rgba(255,255,255,0.10)", padding: "10px 12px"
+                            }, children: [
+                                SP_JSX.jsx("div", {style: {
+                                    fontSize: 13, fontWeight: 700,
+                                    color: sel && sel.important ? "#ffd166" : "#ffffff"
+                                }, children: sel ? sel.name : "—"}),
+                                SP_JSX.jsx("div", {style: {fontSize: 10.5, color: "#94a3b8", marginTop: 3}, children: sel
+                                    ? ("v" + (sel.version || "?") + " · " + (sel.author || "未知作者") + " · " + (sel.enabled ? "已启用" : "已停用"))
+                                    : ""}),
+                                SP_JSX.jsx("div", {style: {
+                                    fontSize: 11.5, color: "#cbd5e1", marginTop: 7,
+                                    lineHeight: 1.55, whiteSpace: "pre-wrap", wordBreak: "break-word"
+                                }, children: sel && sel.desc ? sel.desc : "点击上方任意插件，这里显示它的功能介绍。"}),
+                                sel && sel.important ? SP_JSX.jsx("div", {style: {
+                                    fontSize: 10.5, color: "#e0b040", marginTop: 7
+                                }, children: "⚠ 特别重要：停用会让上述功能全部失效，所以停用前会要求再确认一次。"}) : null
+                            ]})
+                        }),
+                        pmMsg ? SP_JSX.jsx(DFL.PanelSectionRow, {children: SP_JSX.jsx("div", {style: statusLine, children: pmMsg})}) : null
+                    ]
+                })
+            ]
+        });
+    }
+
     return SP_JSX.jsxs(SP_JSX.Fragment, {
         children: [
             SP_JSX.jsx("style", {children: WB_CSS}),
@@ -530,6 +689,16 @@ function WbPanel() {
                                 setShowHistory(!showHistory);
                             },
                             children: (showHistory ? "收起记录" : "对话记录") + " (" + history.length + ")"
+                        })
+                    }),
+                    SP_JSX.jsx(DFL.PanelSectionRow, {
+                        children: SP_JSX.jsx(WbBtn, {
+                            layout: "below",
+                            onClick: openPm,
+                            children: SP_JSX.jsxs("span", {style: {display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 7}, children: [
+                                SP_JSX.jsx(PluginIcon, {}),
+                                "插件管理器"
+                            ]})
                         })
                     })
                 ]
