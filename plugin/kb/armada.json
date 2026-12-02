@@ -874,7 +874,7 @@
         "icon"
       ],
       "symptom": "想给掌机新加一个 Decky 插件（面板工具类）；或插件面板空白、后端方法调不到、侧边栏不显示",
-      "cause": "骨架 = ~/homebrew/plugins/<folder>/{plugin.json, package.json, main.py, dist/index.js, assets/icon.png}。前端头部必须用 window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(API_VERSION, manifest.name) 拿 callable，manifest.name 必须与 plugin.json 的 name 一致（loader 按 name 路由）；导出 definePlugin(() => ({name, titleView, icon, content}))。后端 main.py 的 class Plugin 里 async 方法名 = callable 名（snake_case）。loader 只在启动时扫描 plugin.json，改文件后必须 systemctl restart plugin_loader",
+      "cause": "骨架 = ~/homebrew/plugins/<folder>/{plugin.json, package.json, main.py, dist/index.js, assets/icon.png}。前端头部必须用 window.__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit.connect(API_VERSION, manifest.name) 拿 callable，manifest.name 必须与 plugin.json 的 name 一致（loader 按 name 路由）；导出 definePlugin(() => ({name, titleView, icon, content}))。后端 main.py 的 class Plugin 里 async 方法名 = callable 名（snake_case）。loader 只在启动时扫描 plugin.json，改文件后必须 systemctl restart plugin_loader。⚠️ plugin.json 的 flags 必须含 \"root\" 才以 root 跑后端（loader 给无 root 标志的插件跑非特权用户）；要改 root 属主的 plugin.json（停用/启用开关）却没加 flags:[\"root\"] 时，所有开关会静默失败（Permission denied，前端只在底部灰字显示），排查法 ps -ef | grep main.py 看进程属主。本插件管理器 1.0.0 就栽在这里，1.0.1 修复。",
       "steps": [
         {
           "cmd": "cp -r ~/homebrew/plugins/workbuddy ~/homebrew/plugins/<新名>  # 或照 decky-plugin-manager 仓库样板（https://github.com/wann1216/decky-plugin-manager）",
