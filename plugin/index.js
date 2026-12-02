@@ -35,67 +35,86 @@ const hostExec = callable("host_exec");
 const PLUGIN_TITLE = "WorkBuddy";
 const UPDATE_REPO = "wann1216/workbuddy-decky";
 
+// ===== WorkBuddy × Vela 设计语言（配色/圆角/手柄焦点与 Vela 插件一致）=====
+const WB_CSS = `
+.wb-btn {
+  transition: transform 90ms ease, box-shadow 90ms ease, background 90ms ease, border-color 90ms ease !important;
+  outline: none !important;
+  overflow: hidden !important;
+}
+.wb-tile.gpfocus, .wb-tile:focus, .wb-tile.wb-focused {
+  background: rgba(255, 255, 255, 0.24) !important;
+  border-color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px #ffffff, 0 0 12px rgba(56, 189, 248, 0.6) !important;
+  transform: translateY(-1px) !important;
+}
+.wb-tile.wb-active.gpfocus, .wb-tile.wb-active:focus, .wb-tile.wb-active.wb-focused {
+  background: linear-gradient(135deg, #25a9ff, #0284c7) !important;
+  border-color: #ffffff !important;
+  box-shadow: inset 0 0 0 1px #ffffff, 0 0 14px rgba(56, 189, 248, 0.75) !important;
+}
+.wb-action.gpfocus, .wb-action:focus, .wb-action.wb-focused {
+  background: #ffffff !important;
+  color: #0b1220 !important;
+  border-color: #ffffff !important;
+  box-shadow: inset 0 0 0 1.5px #38bdf8, 0 2px 10px rgba(255, 255, 255, 0.3) !important;
+}
+.wb-btn.wb-disabled, .wb-btn.wb-disabled.gpfocus, .wb-btn.wb-disabled:focus, .wb-btn.wb-disabled.wb-focused {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #64748b !important;
+  opacity: 0.45 !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+`;
+const ELLIPSIS = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"};
 const scrollStyle = {
     maxHeight: "220px",
     overflowY: "auto",
     overflowX: "hidden",
-    padding: "6px",
+    padding: "8px 10px",
     marginTop: "-6px",
-    background: "rgba(0, 0, 0, 0.35)",
-    borderRadius: "6px",
-    fontSize: "13px",
+    background: "rgba(255,255,255,0.045)",
+    border: "1px solid rgba(255,255,255,0.09)",
+    borderRadius: "9px",
+    fontSize: "12px",
     lineHeight: "1.45",
     marginBottom: "6px",
     scrollPaddingTop: "18px"
 };
 const msgStyle = (role) => ({
-    margin: "4px 0",
-    padding: "5px 8px",
-    borderRadius: "6px",
+    margin: "5px 0",
+    padding: "6px 9px",
+    borderRadius: "8px",
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
-    background: role === "user" ? "rgba(41, 128, 255, 0.25)" : "rgba(255, 255, 255, 0.08)",
-    color: "#e8e8e8",
+    background: role === "user"
+        ? "linear-gradient(135deg, rgba(26,159,255,0.34), rgba(14,165,233,0.16))"
+        : "rgba(255,255,255,0.06)",
+    border: role === "user" ? "1px solid rgba(56,189,248,0.35)" : "1px solid rgba(255,255,255,0.08)",
+    color: "#e2e8f0",
     textAlign: role === "user" ? "right" : "left"
 });
 const tileRow = {display: "flex", gap: "8px", marginTop: "2px"};
 const tile = (bg) => ({
-    flex: "1 1 0",
-    minWidth: "0",
-    aspectRatio: "1 / 1",
+    background: bg,
     display: "flex",
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
     gap: "4px",
-    borderRadius: "10px",
-    background: bg,
-    border: "1px solid rgba(255,255,255,0.10)",
-    cursor: "pointer",
-    userSelect: "none",
-    transition: "background 140ms ease, transform 140ms ease, opacity 140ms ease"
+    aspectRatio: "1 / 1"
 });
 const tileIcon = {fontSize: "20px", lineHeight: "1"};
-const tileText = {fontSize: "11px", color: "#e8e8e8", textAlign: "center", lineHeight: "1.2"};
+const tileText = {fontSize: "11px", color: "#edf1f7", textAlign: "center", lineHeight: "1.2"};
 const pillRow = {display: "flex", gap: "6px", marginTop: "6px"};
-const pill = {
-    flex: "1 1 0",
-    padding: "6px 0",
-    textAlign: "center",
-    fontSize: "11px",
-    borderRadius: "14px",
-    background: "rgba(255,255,255,0.08)",
-    border: "1px solid rgba(255,255,255,0.08)",
-    cursor: "pointer",
-    userSelect: "none",
-    color: "#dfe3ea",
-    transition: "background 140ms ease, opacity 140ms ease"
-};
+const pill = {flex: "1 1 0", padding: "7px 10px", fontSize: "12px", fontWeight: 600};
 const statusLine = {
     fontSize: "12px",
     lineHeight: "16px",
     height: "16px",
-    color: "rgba(255,255,255,0.55)",
+    color: "#94a3b8",
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis"
@@ -104,7 +123,7 @@ const msgLine = {
     fontSize: "12px",
     lineHeight: "16px",
     height: "16px",
-    color: "#ff7b72",
+    color: "#e05050",
     whiteSpace: "nowrap",
     overflow: "hidden",
     textOverflow: "ellipsis"
@@ -112,11 +131,66 @@ const msgLine = {
 const netHint = {
     fontSize: "10.5px",
     lineHeight: "1.35",
-    color: "rgba(255,255,255,0.42)",
+    color: "#64748b",
     padding: "0 2px"
 };
-const hintStyle = {fontSize: "12px", color: "rgba(255,255,255,0.55)"};
-const errStyle = {fontSize: "12px", color: "#ff7b72", marginBottom: "4px"};
+const hintStyle = {fontSize: "12px", color: "#94a3b8"};
+const errStyle = {fontSize: "12px", color: "#e05050", marginBottom: "4px"};
+
+function WbBtn({variant = "action", active = false, disabled = false, busy = false, style, onClick, children}) {
+    const [focused, setFocused] = SP_REACT.useState(false);
+    const isTile = variant === "tile";
+    const isPrimary = variant === "primary";
+    const base = isTile ? {
+        minWidth: 0, width: "100%", flex: 1, margin: 0, padding: "8px 10px",
+        borderRadius: 8, lineHeight: 1.25, boxSizing: "border-box", textAlign: "center",
+        background: focused
+            ? (active ? "linear-gradient(135deg, #25a9ff, #0284c7)" : "rgba(255,255,255,0.22)")
+            : (active ? "linear-gradient(135deg, rgba(26,159,255,0.34), rgba(14,165,233,0.16))" : "rgba(255,255,255,0.06)"),
+        border: focused ? "2px solid #ffffff" : (active ? "1.5px solid #38bdf8" : "1px solid rgba(255,255,255,0.11)"),
+        boxShadow: focused ? "0 0 0 1px #ffffff, 0 0 14px rgba(56,189,248,0.6)" : "none",
+        transform: focused ? "translateY(-1px)" : "none",
+        color: "#edf1f7",
+        opacity: disabled && !active ? 0.4 : busy ? 0.78 : 1
+    } : {
+        minWidth: 0, width: "100%", margin: 0, padding: "7px 10px",
+        fontSize: 12, fontWeight: 600, borderRadius: 7, lineHeight: 1.25, boxSizing: "border-box",
+        background: focused ? "#ffffff" : (isPrimary || active ? "#1a9fff" : "rgba(255,255,255,0.08)"),
+        color: focused ? "#0b1220" : (isPrimary || active ? "#ffffff" : "#e2e8f0"),
+        border: focused ? "1.5px solid #ffffff" : (isPrimary || active ? "1px solid #38bdf8" : "1px solid rgba(255,255,255,0.12)"),
+        boxShadow: focused ? "0 0 0 2px #38bdf8, 0 2px 10px rgba(255,255,255,0.28)" : "none",
+        opacity: disabled ? 0.45 : busy ? 0.78 : 1
+    };
+    const cls = ["wb-btn", isTile ? "wb-tile" : "wb-action", active ? "wb-active" : "",
+        focused ? "wb-focused" : "", disabled ? "wb-disabled" : ""].filter(Boolean).join(" ");
+    return SP_JSX.jsx(DFL.DialogButton, {
+        className: cls, disabled: disabled, noFocusRing: true,
+        onGamepadFocus: () => setFocused(true), onGamepadBlur: () => setFocused(false),
+        onClick: () => { if (!disabled && !busy && onClick) onClick(); },
+        style: Object.assign({}, base, style),
+        children: children
+    });
+}
+
+function WbToggleRow({label, description, checked, disabled = false, busy = false, onChange}) {
+    return SP_JSX.jsxs(WbBtn, {
+        variant: "tile", active: !!checked, disabled: disabled, busy: busy,
+        onClick: () => onChange(!checked),
+        style: {display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "8px 10px"},
+        children: [
+            SP_JSX.jsxs("div", {style: {flex: 1, minWidth: 0}, children: [
+                SP_JSX.jsx("div", {style: Object.assign({fontSize: 12.5, fontWeight: 700, color: "#fff"}, ELLIPSIS), children: label}),
+                description && SP_JSX.jsx("div", {style: Object.assign({fontSize: 11, color: checked ? "#e0f2fe" : "#94a3b8", marginTop: 2}, ELLIPSIS), children: description})
+            ]}),
+            SP_JSX.jsx("div", {style: {
+                width: 36, height: 20, borderRadius: 10, flexShrink: 0, padding: 2, boxSizing: "border-box",
+                display: "flex", alignItems: "center", justifyContent: checked ? "flex-end" : "flex-start",
+                background: checked ? "#38bdf8" : "rgba(255,255,255,0.18)",
+                border: checked ? "1px solid rgba(255,255,255,0.45)" : "1px solid rgba(255,255,255,0.16)"
+            }, children: SP_JSX.jsx("div", {style: {width: 14, height: 14, borderRadius: "50%", background: "#ffffff", boxShadow: "0 1px 2px rgba(0,0,0,0.35)"}})})
+        ]
+    });
+}
 
 function WbPanel() {
     const [messages, setMessages] = SP_REACT.useState([]);
@@ -435,13 +509,14 @@ function WbPanel() {
 
     return SP_JSX.jsxs(SP_JSX.Fragment, {
         children: [
+            SP_JSX.jsx("style", {children: WB_CSS}),
             // 顶部留白：焦点走到标题栏（返回键）时，保证第一条内容完整露出
             SP_JSX.jsx("div", {style: {height: "6px", flexShrink: 0}}),
             SP_JSX.jsxs(DFL.PanelSection, {
                 children: [
                     SP_JSX.jsx(DFL.PanelSectionRow, {
                         style: {paddingBottom: "0px", marginBottom: "-10px"},
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
                             layout: "below",
                             onClick: async () => {
                                 if (!showHistory) {
@@ -479,7 +554,8 @@ function WbPanel() {
                         })
                     }),
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
+                            variant: "primary",
                             layout: "below",
                             onClick: () => void send(),
                             disabled: busy || !input.trim(),
@@ -524,7 +600,7 @@ function WbPanel() {
                         })
                     }),
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
                             layout: "below",
                             onClick: () => setShowQr(!showQr),
                             children: showQr ? "隐藏二维码" : "显示二维码"
@@ -551,7 +627,7 @@ function WbPanel() {
                         })
                     }) : null,
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
                             layout: "below",
                             onClick: () => setShowTiles(!showTiles),
                             children: showTiles ? "隐藏快捷操作" : "显示快捷操作"
@@ -561,24 +637,30 @@ function WbPanel() {
                         children: SP_JSX.jsxs("div", {
                             style: tileRow,
                             children: [
-                                SP_JSX.jsxs("div", {
-                                    style: tile("linear-gradient(160deg, rgba(56,132,255,0.34), rgba(56,132,255,0.14))"),
+                                SP_JSX.jsxs(WbBtn, {
+                                    variant: "tile",
+                                    busy: hostBusy,
+                                    style: tile("linear-gradient(160deg, rgba(26,159,255,0.34), rgba(26,159,255,0.14))"),
                                     onClick: () => { if (!hostBusy) void doHost("jobs"); },
                                     children: [
                                         SP_JSX.jsx("div", {style: tileIcon, children: "\u21bb"}),
                                         SP_JSX.jsx("div", {style: tileText, children: "刷新状态"})
                                     ]
                                 }),
-                                SP_JSX.jsxs("div", {
-                                    style: tile("linear-gradient(160deg, rgba(255,169,64,0.32), rgba(255,169,64,0.12))"),
+                                SP_JSX.jsxs(WbBtn, {
+                                    variant: "tile",
+                                    busy: hostBusy,
+                                    style: tile("linear-gradient(160deg, rgba(224,176,64,0.32), rgba(224,176,64,0.12))"),
                                     onClick: () => { if (!hostBusy) void doHost("clean-inbox"); },
                                     children: [
                                         SP_JSX.jsx("div", {style: tileIcon, children: "\u2715"}),
                                         SP_JSX.jsx("div", {style: tileText, children: "清理收件"})
                                     ]
                                 }),
-                                SP_JSX.jsxs("div", {
-                                    style: tile("linear-gradient(160deg, rgba(76,201,150,0.32), rgba(76,201,150,0.12))"),
+                                SP_JSX.jsxs(WbBtn, {
+                                    variant: "tile",
+                                    busy: hostBusy,
+                                    style: tile("linear-gradient(160deg, rgba(80,192,96,0.32), rgba(80,192,96,0.12))"),
                                     onClick: () => { void (async () => {
                                         try {
                                             const r = await inboxRecent(5);
@@ -597,13 +679,17 @@ function WbPanel() {
                         children: SP_JSX.jsxs("div", {
                             style: pillRow,
                             children: [
-                                SP_JSX.jsx("div", {
-                                    style: Object.assign({}, pill, {opacity: (lastJob && lastJob.backup) ? 1 : 0.35, pointerEvents: (lastJob && lastJob.backup) ? "auto" : "none"}),
+                                SP_JSX.jsx(WbBtn, {
+                                    style: pill,
+                                    busy: hostBusy,
+                                    disabled: !(lastJob && lastJob.backup),
                                     onClick: () => { if (!hostBusy && lastJob) void doRollback(lastJob.id); },
                                     children: (lastJob && lastJob.backup) ? "回滚上一版" : "回滚上一版（无可回滚）"
                                 }),
-                                SP_JSX.jsx("div", {
-                                    style: pill, onClick: () => { if (!hostBusy) void toggleNet(); },
+                                SP_JSX.jsx(WbBtn, {
+                                    style: pill,
+                                    busy: hostBusy,
+                                    onClick: () => { if (!hostBusy) void toggleNet(); },
                                     children: "网络"
                                 })
                             ]
@@ -628,8 +714,10 @@ function WbPanel() {
                         })
                     }),
                     !hasDropdown && providerOptions.map((opt) => SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
                             layout: "below",
+                            active: !!(status && status.provider_id === opt.data),
+                            busy: cfgBusy,
                             onClick: () => void switchTo(String(opt.data)),
                             disabled: cfgBusy || (status && status.provider_id === opt.data),
                             children: (status && status.provider_id === opt.data ? "当前：" : "切到：") + opt.label
@@ -644,7 +732,7 @@ function WbPanel() {
                                   + (status.configured ? " · key ****" + status.key_tail : " · 未配置 key")})
                     }),
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
                             layout: "below",
                             onClick: () => { setMessages([]); setErr(null); },
                             disabled: busy || !messages.length,
@@ -657,7 +745,7 @@ function WbPanel() {
                 title: "API 管理",
                 children: [
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
                             layout: "below",
                             onClick: () => setShowAdd(!showAdd),
                             children: showAdd ? "取消" : "＋ 添加 API"
@@ -696,7 +784,7 @@ function WbPanel() {
                         })
                     }),
                     showAdd && SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx(DFL.ButtonItem, {
+                        children: SP_JSX.jsx(WbBtn, {
                             layout: "below",
                             onClick: () => void submitProvider(),
                             disabled: cfgBusy || !form.name.trim() || !form.base_url.trim() || !form.model.trim(),
@@ -708,18 +796,12 @@ function WbPanel() {
             SP_JSX.jsxs(DFL.PanelSection, {
                 children: [
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: hasToggle
-                            ? SP_JSX.jsx(DFL.ToggleField, {
-                                label: "自动更新",
-                                checked: autoUpd,
-                                onChange: (v) => void toggleAutoUpdate(
-                                    v && typeof v === "object" && "target" in v ? !!v.target.checked : !!v)
-                            })
-                            : SP_JSX.jsx(DFL.ButtonItem, {
-                                layout: "below",
-                                onClick: () => void toggleAutoUpdate(!autoUpd),
-                                children: "自动更新：" + (autoUpd ? "开" : "关")
-                            })
+                        children: SP_JSX.jsx(WbToggleRow, {
+                            label: "自动更新",
+                            description: "指向 " + UPDATE_REPO + " · 开了以后每次打开面板自动检查",
+                            checked: autoUpd,
+                            onChange: (v) => void toggleAutoUpdate(!!v)
+                        })
                     }),
                     SP_JSX.jsx(DFL.PanelSectionRow, {
                         children: SP_JSX.jsx("div", {style: hintStyle, children:
