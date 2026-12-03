@@ -1,7 +1,7 @@
 {
   "meta": {
     "device": "AYN Odin 2 Portal / Armada OS 7.2.6 / aarch64",
-    "updated": "2026-12-02",
+    "updated": "2026-12-03",
     "notes": "每条含现象关键词、成因、处置命令与风险等级；risk=low 且 auto=true 的步骤可由插件直接执行。"
   },
   "entries": [
@@ -851,6 +851,59 @@
         }
       ],
       "verify": "--list 列出新 ID；selftest 尾行 vk selftest: 0；选择器卡片出现游戏"
+    },
+    {
+      "id": "banananative-shaderlib-abi",
+      "title": "BananaNative 进游戏有声音没画面（shader 库 ABI / chain 不匹配）",
+      "keywords": [
+        "banananative",
+        "banana",
+        "黑屏",
+        "没画面",
+        "有声音",
+        "只有声音",
+        "画面全黑",
+        "shader",
+        "着色器",
+        "dmsh_vk",
+        "ABI",
+        "chain",
+        "库",
+        "时之笛",
+        "塞尔达",
+        "不匹配",
+        "播放",
+        "vulkan"
+      ],
+      "symptom": "点开游戏后音频正常、能听到标题曲/语音，但屏幕全黑或只有一片底色；MangoHud 可能显示有 fps。日志（~/.local/share/banananative/<ID>/logs/*.log）刷 `shader <key>: not in the shader library; its draws are skipped`",
+      "cause": "host（nxhost_<ID>）编译时把 DMSH_CHAIN / DMSH_VK_CHAIN / DMSH_VK_ABI 硬编码进二进制，只加载版本对得上的 dmsh_vk.lib；对不上则所有 draw 被跳过 → 有声音无画面。两种成因：①ABI 不同（pack 是另一代工具做的，日志 `another ABI than this host's <ABI>`）②chain 不同（改过源码树，日志 `no shader library at .../v-<V>`）。宿主在自己 v-<V> 缺失时会扫描**同 ABI 的其它版本**来播（`playing version X, the same ABI Y`）——所以改头对齐 ABI 即可，不必重编 42847 个 shader。dmsh_vk.lib 是单文件内嵌索引，头部是明文定长字段：0=magic MSVK、8=chain(16B)、24=vk(16B)、40=game(16B)、56=inputs(16B)、其后 12B=ABI（实测 offset 116）。",
+      "steps": [
+        {
+          "cmd": "L=$(ls -t ~/.local/share/banananative/<ID>/logs/*.log | head -1); grep 'shader library' \"$L\" | head -3",
+          "risk": "low",
+          "auto": true,
+          "note": "先分流：`another ABI than this host's X` = ABI 不一致（走本卡）；`no shader library at` = chain 不一致（要重编，见 banananative-linux-arm64 仓库 docs/chain-version-ledgers.md）"
+        },
+        {
+          "cmd": "python3 bn_fix_shaderlib_abi.py --probe-host ~/Applications/BananaNative.AppDir/usr/bin/nxhost_<ID>",
+          "risk": "low",
+          "auto": true,
+          "note": "列出 host 要的 chain / vk / abi（各出现 1 次；ABI 也可从日志另一代 ABI 那行直接读到）"
+        },
+        {
+          "cmd": "python3 bn_fix_shaderlib_abi.py --inspect <pack>/shaders/v-<旧V>/dmsh_vk.lib",
+          "risk": "low",
+          "auto": true,
+          "note": "确认源库当前 chain/vk/inputs/abi 与大小"
+        },
+        {
+          "cmd": "python3 bn_fix_shaderlib_abi.py --pack <pack> --src <pack>/shaders/v-<旧V> --chain <chain> --vk <vk> --abi <abi> --inputs <inputs>",
+          "risk": "medium",
+          "auto": false,
+          "note": "reflink 复制后只改头，原库不动；先加 --dry-run 预演。目标目录默认 v-<vk>，不必改成 host 那个 v-<V>"
+        }
+      ],
+      "verify": "启动游戏（首次要编译上千管线，1~3 分钟、CPU 100%，不是卡死）；日志出现 `shader library .../v-<vk>/dmsh_vk.lib: N shaders, M modules` 且 `grep -c 'not in the shader library' <日志>` 为 0。异常则删掉新建的 shaders/v-<vk> 目录回滚。注意：重新生成 pack 会覆盖此库，需重做。脚本与完整排障见 github.com/wann1216/banananative-linux-arm64 的 device-ui/tools/bn_fix_shaderlib_abi.py 与 docs/shaderlib-abi-mismatch.md"
     },
     {
       "id": "decky-plugin-create",
