@@ -31,6 +31,8 @@
 | 会装非 Steam 游戏：分析压缩包 → 解压 → 写 Steam 快捷方式 | ✅ 可用 |
 | 语音输入 | ❌ 不做（明确不需要） |
 | 面板内工具调用 / 让 AI 动手执行操作 | ✅ 可用 |
+| 截图（`gamescopectl screenshot` → `/var/shutcut/`，自动进对话） | ✅ 可用 |
+| 点对话任意一条 → 直接粘进当前焦点输入框（游戏 / Steam 搜索框） | ✅ 可用 |
 
 ---
 
@@ -113,6 +115,52 @@ Python 空进程基线就 9~10.5 MB，想压到 5 MB 以下只能换非 Python �
 
 ---
 
+## 截图与「点对话直接粘贴」（v1.0.7）
+
+两件事，都跟「掌机上没有现成的通道」有关。
+
+### 截图
+
+- 采集：`gamescopectl screenshot <path>`。这是 gamescope 自己的命令，抓的就是合成后的那一帧，
+  和 Steam 自家 F12 同一层出图。**返回码 0 不代表写完**，命令是异步落盘的，
+  必须轮询文件大小到不再变化才算成功（否则立刻 `ls` 会「文件不存在」）。
+- 落盘：`/var/shutcut/shot-YYYYMMDD-HHMMSS.png`。
+  **根目录 `/` 是 composefs 只读镜像**（rpm-ostree，ro overlay），`/shutcut` 建不出来，
+  机器上也没有 `steamos-readonly` 这种开关，所以退到 `/var`（同盘、升级不丢）。
+- 对话：截图后自动 `chat_append(role, text, img)` 写一条，`img` 是 520px JPEG data URL（约 8KB）。
+  原图 400KB～1MB 不进 jsonl，否则记录会膨胀十倍。缩略图走系统 `magick`（自带 Python 没有 PIL）。
+- 前端：点『📷 截图并存入对话』先 `SteamClient.Navigation.CloseSideMenus()` 收起 QAM，
+  等 900ms 再截（不收起会把面板自己拍进去），截完重新打开面板。
+
+### 点对话直接粘贴
+
+目标：在游戏聊天框 / Steam 搜索框里点一下对话气泡，文字直接进去。踩了四层坑：
+
+1. **gamescope 没实现 `wl_data_device`**，Wayland 侧剪贴板是死的。
+   `wl-copy` 返回 0 看着像成功，但 `wl-paste` 永远等不到数据（timeout 124）。
+2. 掌机上 Steam、Proton 游戏**全是 X11 客户端**（`XDG_SESSION_TYPE=x11`，`DISPLAY=:0`；
+   Wayland socket 叫 `gamescope-0` 不是 `wayland-0`），所以必须在 X11 侧当选区持有者。
+3. 机器上**没有** `xclip` / `xsel` / `xdotool` / `wtype` / `ydotool`，根目录只读也装不了
+   → `wb_paste.py` 用 ctypes 直接调 `libX11` + `libXtst`，自己实现选区持有 + XTEST 假按键。
+4. 插件后端是 **root**，而 XWayland **拒绝 root 连 `:0`**（`Authorization required`）
+   → 实际 X 动作 `runuser -u armada -- env DISPLAY=:0 python3 wb_paste.py`。
+
+还有两个坑值得单独记：
+
+- **fork 出来的子进程里不能直接动 Xlib**：Xlib 的全局 Display 列表带着父进程的 fd，
+  会报 `XIO: fatal IO error 0 on X server`。改成 `subprocess.Popen(..., start_new_session=True)`
+  起一个新解释器跑 `--serve`。
+- **选区会被 XWayland 接管**：我们的进程应答完第一个请求后立刻收到 `SelectionClear(29)`，
+  那是 XWayland 把数据接过去了。属正常，数据不会丢。
+
+交互顺序和截图相反：截图是「收面板 → 截 → 重开面板」，粘贴是「收面板 → 按键」，
+**成功后不重开面板**（文字已经落进对方输入框，面板再弹出来反而挡着继续打字），失败才重开并提示。
+
+已知边界：极少数原生 Wayland 游戏收不到 XTEST 按键（Proton 游戏都是 X11，不受影响）；
+个别游戏会屏蔽合成按键或禁用 Ctrl+V。
+
+---
+
 ## 五、未完成 / 做不到的部分
 
 - **远程 MCP 连接器**：本机侧的 MCP 客户端接入方式没有继续做（需要用户在界面里手动添加自定义连接器）。
@@ -133,6 +181,7 @@ plugin/index.js         Decky 面板前端（对话 / API 管理 / 手机输入�
 plugin/main.py          Decky 插件后端（对话转发、配置读写、收件箱接口、自更新检查与安装）
 plugin/plugin.json      Decky 插件元数据（含 version，自更新靠它比版本）
 plugin/package.json     包元数据（version 与 Release tag 对齐）
+plugin/wb_paste.py      X11 剪贴板 + XTEST Ctrl+V（ctypes 调 libX11/libXtst，以 uid 1000 运行）
 plugin/assets/icon.png  插件图标
 inbox/decky_tools.py    Decky 状态/刷新 + Steam vdf 读写 + 压缩包结构分析
 inbox/sudoers-decky-refresh  免密重启 plugin_loader 的 sudoers 片段
