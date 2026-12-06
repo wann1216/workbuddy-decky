@@ -1,0 +1,60 @@
+name: ci
+
+# 每次推 main / 提 PR 都跑一遍，防止把语法错误、版本号不一致提交进去。
+# 这里只做检查，不发布（发布走 release.yml，由 tag 触发）。
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@v4
+
+      - name: 语法检查
+        run: |
+          set -eu
+          python3 -m py_compile plugin/main.py plugin/wb_paste.py tools/build_release.py
+          node --check plugin/index.js
+
+      - name: 两个 version 必须一致
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import json, sys
+          a = json.load(open("plugin/package.json"))["version"]
+          b = json.load(open("plugin/plugin.json"))["version"]
+          print("package.json =", a, "plugin.json =", b)
+          if a != b:
+              print("::error::两个 version 不一致，自动更新会比错版本")
+              sys.exit(1)
+          PY
+
+      - name: 试打一次包（不发布）
+        run: python3 tools/build_release.py
+
+      - name: 包内容自检
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import sys, zipfile
+          z = zipfile.ZipFile("dist/workbuddy-decky.zip")
+          names = set(z.namelist())
+          need = {"workbuddy/plugin.json", "workbuddy/package.json",
+                  "workbuddy/main.py", "workbuddy/dist/index.js",
+                  "workbuddy/wb_paste.py"}
+          missing = need - names
+          if missing:
+              print("包里缺：", sorted(missing))
+              sys.exit(1)
+          print("ok", len(names), "个文件")
+          PY
