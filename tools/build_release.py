@@ -7,14 +7,17 @@
     workbuddy/package.json
     workbuddy/main.py
     workbuddy/dist/index.js      （由 plugin/index.js 复制）
+    workbuddy/wb_paste.py        （X11 剪贴板 + Ctrl+V 助手）
     workbuddy/assets/icon.png
+
+插件的自动更新只按文件名捡这几样（main.py / package.json / plugin.json /
+wb_paste.py / dist/index.js），改包结构前先看 main.py 的 _apply_release。
 
 用法：
     python3 tools/build_release.py           # 版本号取自 plugin/package.json
 """
 
 import json
-import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -22,6 +25,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugin"
 OUT = ROOT / "dist" / "workbuddy-decky.zip"
+
+# 进包的文件：(插件里的路径, 包里的路径)
+ENTRIES = (
+    ("plugin.json", "workbuddy/plugin.json"),
+    ("package.json", "workbuddy/package.json"),
+    ("main.py", "workbuddy/main.py"),
+    ("wb_paste.py", "workbuddy/wb_paste.py"),
+    ("index.js", "workbuddy/dist/index.js"),
+)
 
 
 def main() -> int:
@@ -41,19 +53,17 @@ def main() -> int:
         )
         print("plugin.json 的 version 已同步为 %s" % version)
 
-    for need in ("main.py", "index.js"):
-        if not (PLUGIN / need).is_file():
-            print("缺少 plugin/%s" % need, file=sys.stderr)
+    for src, _ in ENTRIES:
+        if not (PLUGIN / src).is_file():
+            print("缺少 plugin/%s" % src, file=sys.stderr)
             return 1
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     # 直接以 "w" 打开覆盖（不先 unlink：某些环境把 unlink 接管成回收站操作会失败）
 
     with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(PLUGIN / "plugin.json", "workbuddy/plugin.json")
-        z.write(PLUGIN / "package.json", "workbuddy/package.json")
-        z.write(PLUGIN / "main.py", "workbuddy/main.py")
-        z.write(PLUGIN / "index.js", "workbuddy/dist/index.js")
+        for src, arc in ENTRIES:
+            z.write(PLUGIN / src, arc)
         icon = PLUGIN / "assets" / "icon.png"
         if icon.is_file():
             z.write(icon, "workbuddy/assets/icon.png")
