@@ -143,7 +143,7 @@ def _decky_snapshot():
     所以每次加载都存一份（同大小已存在就跳过，很快）。只读 services 目录，不重启任何东西。
     """
     try:
-        svc = Path.home() / "homebrew" / "services"
+        svc = HOME / "homebrew" / "services"
         cur = (svc / ".loader.version").read_text(encoding="utf-8").strip()
         if not cur:
             return
@@ -152,7 +152,7 @@ def _decky_snapshot():
         # 这个函数在 web 端是**每个请求**都会被跑一遍的（inbox_handler 用
         # spec_from_file_location + exec_module 重新加载本文件）。版本没变就直接
         # 返回，别每次都去扫 services 目录、读写历史文件。
-        _stamp = (Path.home() / ".local" / "share" / "workbuddy-decky"
+        _stamp = (HOME / ".local" / "share" / "workbuddy-decky"
                   / ".snapshot-stamp")
         try:
             if _stamp.read_text(encoding="utf-8").strip() == cur:
@@ -168,7 +168,7 @@ def _decky_snapshot():
                 logger.warning("workbuddy decky snapshot: created %s", cur)
             elif r == "have-older":
                 logger.warning("workbuddy decky snapshot: %s 已有更老的回滚点，跳过", cur)
-        hist_p = Path.home() / ".local" / "share" / "workbuddy-decky" / "decky-history.json"
+        hist_p = HOME / ".local" / "share" / "workbuddy-decky" / "decky-history.json"
         try:
             hist = json.loads(hist_p.read_text(encoding="utf-8"))
             if not isinstance(hist, list):
@@ -190,7 +190,25 @@ def _decky_snapshot():
 
 
 # 设置目录按相对路径推导到 <homebrew>/settings/workbuddy/，不依赖 HOME。
-HOME = Path.home()
+# 但**别的用户数据全都按 HOME 找**（对话记录、收件箱、回滚点），而 Decky 的
+# PluginLoader 是以 root 跑的（systemd 单元 User=root、没设 HOME），
+# Path.home() 会变成 /root —— 对话记录读不到、收件箱列表永远为空。
+# 所以这里按 uid 1000 的真实家目录来定，谁启动 loader 都不影响。
+def _real_home():
+    try:
+        if os.geteuid() == 0:
+            import pwd
+            for uid in (1000,):
+                try:
+                    return Path(pwd.getpwuid(uid).pw_dir)
+                except KeyError:
+                    continue
+    except Exception:  # noqa: BLE001
+        pass
+    return Path.home()
+
+
+HOME = _real_home()
 PLUGIN_DIR = Path(__file__).resolve().parent
 SETTINGS_PATH = PLUGIN_DIR.parent.parent / "settings" / "workbuddy" / "settings.json"
 
@@ -805,7 +823,7 @@ def host_exec_sync(cmd, arg=""):
 # ---------------------------------------------------------------- 收件箱上下文
 # 掌机收到的文件都落在 ~/WorkBuddy-inbox/<时间戳>/，这里把它变成模型的「眼前文件」，
 # 让「这个文件/刚才那个/附件」这类指代有确定落点，而不是让模型反问用户。
-INBOX_ROOT = Path.home() / "WorkBuddy-inbox"
+INBOX_ROOT = HOME / "WorkBuddy-inbox"
 INBOX_LIMIT = 8
 
 
@@ -982,7 +1000,7 @@ def library_sync(limit=12, start=True):
     limit = max(1, min(int(limit or 12), 40))
     out = {"ok": True, "downloads": [], "disks": [], "openlist": False}
 
-    dl = Path.home() / "Downloads"
+    dl = HOME / "Downloads"
     try:
         files = [f for f in dl.iterdir() if f.is_file()]
         files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
@@ -1235,7 +1253,7 @@ def extract_actions(text):
     return "".join(out).strip(), acts[:3]
 
 
-CHAT_LOG = Path.home() / ".local/share/workbuddy-decky/chat.jsonl"
+CHAT_LOG = HOME / ".local/share/workbuddy-decky/chat.jsonl"
 CHAT_KEEP = 200      # 2026-12-01: 500/200 -> 200/120，读的时候也少搬一倍数据
 CHAT_SHOW = 120
 
@@ -1251,6 +1269,171 @@ def _chat_trim():
         CHAT_LOG.write_text("\n".join(lines[-CHAT_SHOW:]) + "\n", encoding="utf-8")
     except OSError:
         pass
+
+
+# ============================================================
+#  截图：抓当前合成帧 → 存盘 → 缩略图进对话
+# ============================================================
+# 为什么用 gamescope 而不是另写抓屏：游戏模式的画面就是 gamescope 合成的，
+# 它自带 screenshot 命令，拿到的是和 Steam 截图同一层的那一帧，
+# 不需要注入按键、也不需要装 xdotool/grim 之类的东西。
+#
+# 落盘位置：**根目录 / 是只读的**（composefs + rpm-ostree，/ 挂的是 ro overlay），
+# `/shutcut` 建不出来。改落到 /var 下 —— 同一个系统盘、root 所有、系统升级不丢。
+SHOT_DIR_DEFAULT = Path("/var/shutcut")
+
+
+def _shot_dir():
+    """截图目录：settings.json 的 shot_dir 优先，默认 /var/shutcut。"""
+    d = SHOT_DIR_DEFAULT
+    try:
+        v = str(load_settings().get("shot_dir") or "").strip()
+        if v:
+            d = Path(v).expanduser()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        d = HOME / "shutcut"
+        d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _shot_grab(path):
+    """调 gamescope 截图。返回 (ok, error)。
+
+    坑：命令是**异步落盘**的 —— 返回码 0 不代表文件写完，
+    实测立刻 ls 会「文件不存在」。必须轮询到大小不再变化才算成功。
+    """
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", "/run/user/1000")
+    try:
+        subprocess.run(["gamescopectl", "screenshot", str(path)],
+                       env=env, capture_output=True, timeout=12)
+    except FileNotFoundError:
+        return False, "系统里没有 gamescopectl"
+    except subprocess.TimeoutExpired:
+        return False, "截图命令超时"
+    except Exception as exc:  # noqa: BLE001
+        return False, str(exc)
+    last = 0
+    for _ in range(30):          # 最多等 6 秒
+        try:
+            sz = path.stat().st_size
+        except OSError:
+            sz = 0
+        if sz and sz == last:
+            return True, ""
+        last = sz
+        time.sleep(0.2)
+    if last:
+        return True, ""
+    return False, "画面没返回（游戏没在跑，或 gamescope 没响应）"
+
+
+def _shot_thumb(path, width=520):
+    """缩略图 data URL（优先 magick，退回 convert）。失败返回空串。
+
+    为什么要缩略图：原图 365KB，base64 进 jsonl 会让对话记录膨胀十倍；
+    缩到 520px 宽只要 8KB 左右，面板里也够看清。
+    """
+    for exe in ("magick", "convert"):
+        try:
+            p = subprocess.run([exe, str(path), "-resize", "%dx" % width,
+                                "-quality", "72", "jpg:-"],
+                               capture_output=True, timeout=15)
+            if p.returncode == 0 and p.stdout:
+                return "data:image/jpeg;base64," + base64.b64encode(p.stdout).decode("ascii")
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
+def screenshot_sync(note=""):
+    """截一张、存 /var/shutcut/、生成缩略图。"""
+    try:
+        d = _shot_dir()
+    except OSError as exc:
+        return {"ok": False, "error": "截图目录不可用：%s" % exc}
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    name = "shot-%s.png" % ts
+    tmp = Path("/tmp/wb-shot-%s.png" % ts)
+    dest = d / name
+    ok, err = _shot_grab(tmp)
+    if not ok:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        return {"ok": False, "error": err}
+    try:
+        os.replace(str(tmp), str(dest))
+    except OSError:
+        # 跨设备就退回复制
+        import shutil
+        shutil.move(str(tmp), str(dest))
+    try:
+        os.chmod(dest, 0o644)
+    except OSError:
+        pass
+    size = 0
+    try:
+        size = dest.stat().st_size
+    except OSError:
+        pass
+    return {"ok": True, "path": str(dest), "name": name, "size": size,
+            "img": _shot_thumb(dest), "note": note}
+
+
+# ---------------------------------------------------------------- 粘贴到焦点输入框
+# 掌机上「复制」这条路很长，记一下踩到的东西：
+#   · gamescope 没实现 wl_data_device → Wayland 剪贴板是死的（wl-copy 能设，wl-paste 永远等不到）
+#   · 掌机上 Steam、Proton 游戏全是 X11 客户端 → 只能当选区持有者，走 X11 CLIPBOARD
+#   · 没有 xclip/xdotool，根目录只读装不了 → ctypes 直接调 libX11 + libXtst
+#   · 插件后端是 root，XWayland 拒绝 root 连 :0（Authorization required）
+#     → 实际动作交给 runuser -u armada 跑 wb_paste.py
+PASTE_HELPER = PLUGIN_DIR / "wb_paste.py"
+
+
+def paste_to_focus(text):
+    """把一段文字塞进 X11 剪贴板并给当前焦点窗口发 Ctrl+V。"""
+    text = str(text or "")
+    if not text.strip():
+        return {"ok": False, "error": "没有内容可粘贴"}
+    if not PASTE_HELPER.is_file():
+        return {"ok": False, "error": "缺少 wb_paste.py（插件文件不全）"}
+    env_list = [
+        "DISPLAY=:0",
+        "XDG_RUNTIME_DIR=/run/user/1000",
+        "WAYLAND_DISPLAY=gamescope-0",
+        "HOME=%s" % HOME,
+        "PATH=/usr/local/bin:/usr/bin:/bin",
+    ]
+    cmd = []
+    if os.geteuid() == 0:
+        cmd += ["runuser", "-u", "armada", "--"]
+    cmd += ["env"] + env_list + ["python3", str(PASTE_HELPER)]
+    try:
+        p = subprocess.run(cmd, input=text.encode("utf-8"),
+                           capture_output=True, timeout=25)
+    except FileNotFoundError:
+        return {"ok": False, "error": "找不到 runuser/python3"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "粘贴超时"}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
+    out = (p.stdout or b"").decode("utf-8", "replace").strip()
+    for line in reversed(out.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                return json.loads(line)
+            except ValueError:
+                break
+    err = (p.stderr or b"").decode("utf-8", "replace").strip()[:160]
+    return {"ok": False, "error": err or ("粘贴助手返回 %d" % p.returncode)}
 
 
 REPO_SLUG = "wann1216/workbuddy-decky"
@@ -1552,11 +1735,16 @@ def kb_run_sync(eid):
 
 
 class Plugin:
-    async def chat_append(self, role, text):
-        """追加一条对话到本地记录（role: user / assistant）。"""
+    async def chat_append(self, role, text, img=""):
+        """追加一条对话到本地记录（role: user / assistant）。
+
+        img：可选缩略图 data URL（截图那条用），存进 jsonl 后重开面板也能看到图。
+        """
         try:
             CHAT_LOG.parent.mkdir(parents=True, exist_ok=True)
             rec = {"t": int(time.time()), "role": str(role), "text": str(text)[:4000]}
+            if img:
+                rec["img"] = str(img)[:200000]
             with CHAT_LOG.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             _chat_trim()
@@ -1587,6 +1775,53 @@ class Plugin:
             return {"ok": True}
         except OSError as exc:
             return {"ok": False, "error": str(exc)}
+
+    async def screenshot(self):
+        """截当前画面 → 存 /var/shutcut/ → 顺手记进对话。
+
+        返回的 img 是缩略图 data URL，前端直接铺在对话气泡里；
+        原图留在 /var/shutcut/，文件名带时间戳。
+        """
+        try:
+            r = await asyncio.to_thread(screenshot_sync)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        if not r.get("ok"):
+            return r
+        text = "📷 截图 %s（%.0f KB）" % (r["path"], (r.get("size") or 0) / 1024.0)
+        # 截图本身就是对话的一部分：存进 jsonl，重开面板还在
+        await self.chat_append("user", text, r.get("img") or "")
+        return {"ok": True, "path": r["path"], "name": r["name"],
+                "size": r.get("size") or 0, "img": r.get("img") or "",
+                "text": text, "dir": str(_shot_dir())}
+
+    async def paste_text(self, text):
+        """把一条消息粘进当前焦点输入框（关闭 QAM 之后由前端调用）。
+
+        前端负责先收面板，否则按键会打到面板自己身上。
+        """
+        try:
+            r = await asyncio.to_thread(paste_to_focus, text)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        return r
+
+    async def shots_recent(self, limit=10):
+        """最近的截图（面板上列文件名用）。"""
+        try:
+            d = _shot_dir()
+        except OSError as exc:
+            return {"ok": False, "error": str(exc), "items": []}
+        items = []
+        try:
+            for f in sorted(d.glob("shot-*.png"), key=lambda p: p.stat().st_mtime,
+                            reverse=True)[:int(limit)]:
+                items.append({"name": f.name, "path": str(f),
+                              "size": f.stat().st_size,
+                              "t": int(f.stat().st_mtime)})
+        except OSError:
+            pass
+        return {"ok": True, "dir": str(d), "items": items}
 
     async def chat(self, messages):
         # ---- 本地快路径：这些不需要绕模型，避免"口头答应却没执行"
@@ -1763,7 +1998,7 @@ class Plugin:
 
     async def inbox_recent(self, limit=5):
         """最近收到的文件（只列文件本身，按时间倒序）。"""
-        root = Path.home() / "WorkBuddy-inbox"
+        root = HOME / "WorkBuddy-inbox"
         out = []
         try:
             if root.is_dir():
