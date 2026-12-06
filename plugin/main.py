@@ -1574,7 +1574,7 @@ def _install_release_sync(rel):
             base = n.rsplit("/", 1)[-1]
             if n.endswith("dist/index.js") or base == "index.js":
                 files["dist/index.js"] = z.read(info)
-            elif base in ("main.py", "package.json", "plugin.json"):
+            elif base in ("main.py", "package.json", "plugin.json", "wb_paste.py"):
                 files[base] = z.read(info)
     if "dist/index.js" not in files:
         return {"ok": False, "current": cur, "latest": latest,
