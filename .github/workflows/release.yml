@@ -1,0 +1,104 @@
+name: release
+
+# 打 tag 就出包 + 建 Release；也能手动触发。
+# 包结构和 tools/build_release.py 保持一致 —— 插件自动更新是按文件名认的：
+# 只覆盖 dist/index.js、main.py、package.json、plugin.json、wb_paste.py。
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag，留空则用 v+当前版本号"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取出代码
+        uses: actions/checkout@v4
+
+      - name: 对齐 tag 与版本号
+        id: ver
+        run: |
+          set -eu
+          VER=$(python3 -c "import json;print(json.load(open('plugin/package.json'))['version'])")
+          PJ=$(python3 -c "import json;print(json.load(open('plugin/plugin.json'))['version'])")
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+              TAG="${GITHUB_REF_NAME}"
+            else
+              TAG="v${VER}"
+            fi
+          fi
+          echo "tag=$TAG version=$VER plugin.json=$PJ"
+          case "$TAG" in
+            v*) : ;;
+            *) echo "::error::tag 必须以 v 开头，拿到 '$TAG'"; exit 1 ;;
+          esac
+          if [ "$PJ" != "$VER" ]; then
+            echo "::error::plugin.json ($PJ) 与 package.json ($VER) 不一致"
+            exit 1
+          fi
+          if [ "${TAG#v}" != "$VER" ]; then
+            echo "::error::tag ($TAG) 与 package.json ($VER) 不一致，先升版本号再打 tag"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: 语法检查
+        run: |
+          set -eu
+          python3 -m py_compile plugin/main.py plugin/wb_paste.py tools/build_release.py
+          node --check plugin/index.js
+
+      - name: 打发布包
+        run: python3 tools/build_release.py
+
+      - name: 包内容自检
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import sys, zipfile
+          z = zipfile.ZipFile("dist/workbuddy-decky.zip")
+          names = set(z.namelist())
+          need = {"workbuddy/plugin.json", "workbuddy/package.json",
+                  "workbuddy/main.py", "workbuddy/dist/index.js",
+                  "workbuddy/wb_paste.py"}
+          missing = need - names
+          if missing:
+              print("包里缺：", sorted(missing))
+              sys.exit(1)
+          total = sum(i.file_size for i in z.infolist())
+          print("ok", len(names), "个文件", total, "bytes")
+          PY
+
+      - name: 建 Release / 覆盖上传
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          VER: ${{ steps.ver.outputs.version }}
+        run: |
+          set -eu
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/workbuddy-decky.zip --clobber
+            echo "已覆盖 $TAG 的附件"
+          else
+            gh release create "$TAG" dist/workbuddy-decky.zip \
+              --title "v$VER" \
+              --target "$GITHUB_SHA" \
+              --generate-notes
+          fi
