@@ -31,6 +31,8 @@ const autoUpdateRun = callable("auto_update_run");
 const hostJobs = callable("host_jobs");
 const hostRollback = callable("host_rollback");
 const hostExec = callable("host_exec");
+const takeScreenshot = callable("screenshot");
+const pasteText = callable("paste_text");
 
 const PLUGIN_TITLE = "WorkBuddy";
 const UPDATE_REPO = "wann1216/workbuddy-decky";
@@ -226,6 +228,10 @@ function WbPanel() {
     const [jobs, setJobs] = SP_REACT.useState([]);
     const [hostMsg, setHostMsg] = SP_REACT.useState("");
     const [hostBusy, setHostBusy] = SP_REACT.useState(false);
+    const [shotBusy, setShotBusy] = SP_REACT.useState(false);
+    const [shotMsg, setShotMsg] = SP_REACT.useState("");
+    // 正在粘贴的那条消息内容（空串=空闲），用来给气泡做个「处理中」的变淡效果
+    const [pasteBusy, setPasteBusy] = SP_REACT.useState("");
     const [showQr, setShowQr] = SP_REACT.useState(false);
     const [showTiles, setShowTiles] = SP_REACT.useState(false);
     const scrollRef = SP_REACT.useRef(null);
@@ -429,7 +435,7 @@ function WbPanel() {
         void (async () => {
             try {
                 const h = await chatHistory(50);
-                if (!stop && h && h.ok) setHistory((h.items || []).map((x) => ({role: x.role, content: x.text})));
+                if (!stop && h && h.ok) setHistory((h.items || []).map((x) => ({role: x.role, content: x.text, img: x.img || ""})));
             } catch (e) { /* 没有历史就算了 */ }
         })();
 
@@ -498,6 +504,88 @@ function WbPanel() {
         finally { setHostBusy(false); }
     };
 
+    // ---- 截图 ----
+    // 顺序很重要：先收起 QAM 再抓帧。QAM 是 Steam UI 的一部分，
+    // 会和游戏一起被合成，不收起就会把面板本身拍进图里。
+    const nav = (function () {
+        try { return (window.SteamClient && window.SteamClient.Navigation) || null; }
+        catch (e) { return null; }
+    })();
+
+    const toast = (msg) => {
+        try { api.toaster.toast({title: PLUGIN_TITLE, body: msg}); } catch (e) { /* 忽略 */ }
+    };
+
+    const doShot = async () => {
+        if (shotBusy) return;
+        setShotBusy(true);
+        setShotMsg("");
+        setErr(null);
+        let closed = false;
+        try {
+            if (nav && nav.CloseSideMenus) { nav.CloseSideMenus(); closed = true; }
+        } catch (e) { closed = false; }
+        // 等收起动画走完（QAM 约 300ms），否则截到半透明状态的面板
+        if (closed) await new Promise((r) => setTimeout(r, 900));
+        let res = null;
+        try { res = await takeScreenshot(); }
+        catch (e) { res = {ok: false, error: String(e)}; }
+        if (closed) {
+            // 先试「不带参数」，让 Steam 回到上次那个页签（也就是本插件）；
+            // 不行再退到指定页签，至少保证面板能被重新打开。
+            try {
+                if (nav && nav.OpenQuickAccessMenu) {
+                    try { nav.OpenQuickAccessMenu(); }
+                    catch (e) { nav.OpenQuickAccessMenu(1); }
+                }
+            } catch (e) { /* 打不开就按 STEAM 键 */ }
+        }
+        setShotBusy(false);
+        if (res && res.ok) {
+            const item = {role: "user", content: res.text || "📷 截图", img: res.img || ""};
+            setMessages((m) => m.concat([item]));
+            setHistory((h) => h.concat([item]));
+            setShotMsg("已存 " + (res.path || ""));
+            toast("截图已保存");
+        } else {
+            const msg = (res && res.error) || "截图失败";
+            setErr(msg);
+            toast("截图失败：" + msg);
+        }
+    };
+
+    // ---- 点气泡直接粘贴 ----
+    // 顺序和截图正好相反：截图要「先收面板、截完再打开」，
+    // 粘贴是「先收面板、再按键」，之后**不打开**——文字已经落进对方输入框，
+    // 面板再弹出来反而挡着用户继续打字。
+    const doPaste = async (m) => {
+        const text = String((m && m.content) || "").trim();
+        if (!text || pasteBusy) return;
+        setPasteBusy(text);
+        setErr(null);
+        let closed = false;
+        try {
+            if (nav && nav.CloseSideMenus) { nav.CloseSideMenus(); closed = true; }
+        } catch (e) { closed = false; }
+        // 等面板收干净，把键盘焦点还给游戏/输入框
+        if (closed) await new Promise((r) => setTimeout(r, 800));
+        let res = null;
+        try { res = await pasteText(text); }
+        catch (e) { res = {ok: false, error: String(e)}; }
+        setPasteBusy("");
+        if (res && res.ok) {
+            toast("已粘贴");
+        } else {
+            const msg = (res && res.error) || "粘贴失败";
+            setErr(msg);
+            toast("粘贴失败：" + msg);
+            if (closed) {
+                try { if (nav && nav.OpenQuickAccessMenu) nav.OpenQuickAccessMenu(); }
+                catch (e) { /* 打不开就让用户按 STEAM 键 */ }
+            }
+        }
+    };
+
     SP_REACT.useEffect(() => {
         void refreshJobs();
         const t = setInterval(() => { if (!document.hidden) void refreshJobs(); }, 60000);
@@ -510,7 +598,24 @@ function WbPanel() {
         : "还没有安装过文件";
 
     const shownMsgs = showHistory ? history : messages.slice(-2);
-    const rows = shownMsgs.map((m, i) => SP_JSX.jsx("div", {style: msgStyle(m.role), children: m.content}, i));
+    // 带图的消息（截图）：文字在上、缩略图在下；纯文字时行为和原来完全一样
+    // 点一下气泡 → 收起面板 + 把这条文字粘进当前焦点输入框（游戏里的输入框也行）
+    const rows = shownMsgs.map((m, i) => SP_JSX.jsxs("div", {
+        style: Object.assign({}, msgStyle(m.role), {
+            cursor: "pointer",
+            opacity: pasteBusy && String(m.content) === pasteBusy ? 0.6 : 1
+        }),
+        title: "点击：收起面板并粘贴到当前输入框",
+        onClick: () => void doPaste(m),
+        children: [
+            SP_JSX.jsx("div", {children: m.content}),
+            m.img ? SP_JSX.jsx("img", {
+                src: m.img,
+                style: {display: "block", maxWidth: "100%", marginTop: "6px",
+                        borderRadius: "6px", border: "1px solid rgba(255,255,255,0.16)"}
+            }) : null
+        ]
+    }, i));
 
     const updText = (function () {
         if (!upd) return "";
@@ -537,7 +642,7 @@ function WbPanel() {
                                 if (!showHistory) {
                                     try {
                                         const h = await chatHistory(50);
-                                        if (h && h.ok) setHistory((h.items || []).map((x) => ({role: x.role, content: x.text})));
+                                        if (h && h.ok) setHistory((h.items || []).map((x) => ({role: x.role, content: x.text, img: x.img || ""})));
                                     } catch (e) { /* 忽略 */ }
                                 }
                                 setShowHistory(!showHistory);
@@ -560,6 +665,15 @@ function WbPanel() {
                     SP_JSX.jsx(DFL.PanelSectionRow, {
                         children: SP_JSX.jsx("div", {ref: scrollRef, style: scrollStyle, children: rows.length ? rows : SP_JSX.jsx("div", {style: hintStyle, children: "和 WorkBuddy 说点什么吧（回答会尽量简短）"})})
                     }),
+                    rows.length ? SP_JSX.jsx(DFL.PanelSectionRow, {
+                        style: {paddingTop: "0px", paddingBottom: "2px"},
+                        children: SP_JSX.jsx("div", {
+                            style: {fontSize: "11px", color: "#64748b", lineHeight: "1.3"},
+                            children: pasteBusy
+                                ? "正在粘进当前输入框…"
+                                : "点任意一条气泡 → 收起面板，直接粘进当前输入框"
+                        })
+                    }) : null,
                     SP_JSX.jsx(DFL.PanelSectionRow, {
                         children: SP_JSX.jsx(DFL.TextField, {
                             value: input,
@@ -575,6 +689,20 @@ function WbPanel() {
                             onClick: () => void send(),
                             disabled: busy || !input.trim(),
                             children: busy ? "发送中…" : "发送"
+                        })
+                    }),
+                    SP_JSX.jsx(DFL.PanelSectionRow, {
+                        children: SP_JSX.jsx(WbBtn, {
+                            layout: "below",
+                            busy: shotBusy,
+                            onClick: () => void doShot(),
+                            children: shotBusy ? "截图中…" : "\u{1F4F7} 截图并存入对话"
+                        })
+                    }),
+                    shotMsg && SP_JSX.jsx(DFL.PanelSectionRow, {
+                        children: SP_JSX.jsx("div", {
+                            style: {fontSize: "11px", color: "#94a3b8", wordBreak: "break-all"},
+                            children: shotMsg
                         })
                     }),
                     err && SP_JSX.jsx(DFL.PanelSectionRow, {children: SP_JSX.jsx("div", {style: errStyle, children: "错误：" + err})})
