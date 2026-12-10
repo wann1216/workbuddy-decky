@@ -1,4 +1,12 @@
 import asyncio
+import os as _os
+import sys as _sys
+
+# Decky 的插件沙箱不会把插件目录加进 sys.path，这里手动补上再导入
+_PLUGIN_DIR = _os.path.dirname(_os.path.abspath(__file__))
+if _PLUGIN_DIR not in _sys.path:
+    _sys.path.insert(0, _PLUGIN_DIR)
+import gh_installer  # noqa: E402
 import base64
 import json
 import logging
@@ -1939,6 +1947,14 @@ class Plugin:
 
     async def kb_run(self, eid=""):
         return await asyncio.to_thread(kb_run_sync, eid)
+
+    async def gh_plan(self, url):
+        """分析一个 GitHub 仓库的 release：类型判定 + 推荐 asset + 本地已装版本。"""
+        return await asyncio.to_thread(gh_installer.plan, str(url or ""))
+
+    async def gh_install(self, url, tag="", asset=""):
+        """按 release 装/更新插件（zip 内含 plugin.json 才装），装完自动重启 Decky。"""
+        return await asyncio.to_thread(gh_installer.install, str(url or ""), str(tag or ""), str(asset or ""), False)
 
     async def check_update(self):
         """对比 GitHub 最新 release 与本地版本。"""

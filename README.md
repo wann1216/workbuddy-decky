@@ -12,6 +12,34 @@
 
 ---
 
+## v1.1.0：对话里发 GitHub 链接直接装插件
+
+在 WorkBuddy 对话框里粘一个仓库地址（如 `https://github.com/DeckThemes/SDH-CssLoader`），
+它会自己判断这个 release 是什么、用正确的方式装：
+
+| release 里的东西 | 判定 | 动作 |
+|---|---|---|
+| zip 且内含 `plugin.json` | Decky 插件包 | 解压到 `~/homebrew/plugins/<id>`，旧版备份 `.bak-<时间戳>` |
+| `*-source.zip` / `.tar.gz` | 源码 | 拒绝，说明需要构建 |
+| `.deb/.rpm/.AppImage/.exe` | 系统包/二进制 | 拒绝，说明不是 Decky 插件 |
+| 没有 asset | 只有 tag | 明确提示"没有可安装产物" |
+
+判定不看文件名，而是**下载 zip 后打开看里面有没有 `plugin.json`**（`gh_installer.inspect_archive`），
+所以 `xxx-linux.zip` 这种模糊命名也不会误判。装完自动重启 Decky。
+
+实现：`plugin/gh_installer.py`（独立模块，可单独跑 `python3 gh_installer.py plan <url>`）+
+`main.py` 里的 `gh_plan` / `gh_install` 两个方法 + `index.js` 里 `sendText()` 的链接识别。
+
+踩坑：**Decky 的插件沙箱不会把插件目录加进 `sys.path`**，直接 `import gh_installer` 会
+`ModuleNotFoundError`，而且会让整个插件后端起不来（面板所有按钮卡住）。要在 main.py 开头手动补：
+
+```python
+_PLUGIN_DIR = _os.path.dirname(_os.path.abspath(__file__))
+if _PLUGIN_DIR not in _sys.path:
+    _sys.path.insert(0, _PLUGIN_DIR)
+import gh_installer
+```
+
 ## 一、当前状态
 
 | 能力 | 状态 |

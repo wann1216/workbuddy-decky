@@ -24,6 +24,8 @@ const chatAppend = callable("chat_append");
 const chatHistory = callable("chat_history");
 const inboxRecent = callable("inbox_recent");
 const checkUpdate = callable("check_update");
+const ghPlan = callable("gh_plan");
+const ghInstall = callable("gh_install");
 const getRecentFiles = callable("recent_files");
 const getUpdatePref = callable("get_update_pref");
 const setUpdatePref = callable("set_update_pref");
@@ -209,6 +211,10 @@ function WbToggleRow({label, description, checked, disabled = false, busy = fals
 }
 
 function WbPanel() {
+    const [ghUrl, setGhUrl] = SP_REACT.useState("");
+    const [ghBusy, setGhBusy] = SP_REACT.useState("");
+    const [ghMsg, setGhMsg] = SP_REACT.useState("");
+    const [ghData, setGhData] = SP_REACT.useState(null);
     const [messages, setMessages] = SP_REACT.useState([]);
     const [history, setHistory] = SP_REACT.useState([]);
     const [showHistory, setShowHistory] = SP_REACT.useState(false);
@@ -360,6 +366,40 @@ function WbPanel() {
         setHistory((h) => h.concat([{role: "user", content: text}]));
         setMessages(next);
         try {
+            // 对话里发 GitHub 链接 → 直接分析并安装（不走大模型）
+            const ghm = text.match(/https?:\/\/(?:www\.)?github\.com\/[\w.-]+\/[\w.-]+/i);
+            if (ghm) {
+                const url = ghm[0];
+                const say = (str) => {
+                    setMessages((ms) => ms.concat([{ role: "assistant", content: str }]));
+                    void chatAppend("assistant", str);
+                    setHistory((h) => h.concat([{ role: "assistant", content: str }]));
+                };
+                try {
+                    const plan = await ghPlan(url);
+                    if (!plan || !plan.ok) {
+                        say("❌ 分析失败：" + ((plan && plan.error) || "未知错误"));
+                        return true;
+                    }
+                    const rel = (plan.releases || [])[0];
+                    const zip = (((rel && rel.assets) || []).find((a) => a.kind === "zip"));
+                    if (!zip) {
+                        const kinds = ((rel && rel.assets) || []).map((a) => a.name + "（" + a.why + "）").join("、") || "没有 asset";
+                        say("这个 release 没有可安装的 zip：" + kinds);
+                        return true;
+                    }
+                    say("正在安装 " + plan.repo + " " + rel.tag + "（" + zip.name + "）…");
+                    const r = await ghInstall(url, rel.tag, zip.name);
+                    say(r && r.ok
+                        ? ("✅ 已安装 " + (r.name || r.id) + " v" + (r.version || "?")
+                           + (r.backup ? "，旧版已备份" : "")
+                           + (r.restarting ? " · 2 秒后重启 Decky 生效" : ""))
+                        : ("❌ 安装失败：" + ((r && r.error) || "未知错误")));
+                } catch (e) {
+                    say("❌ 安装失败：" + String(e));
+                }
+                return true;
+            }
             const res = await chat(next);
             if (res && res.ok) {
                 setMessages(next.concat([{role: "assistant", content: res.content}]));
@@ -616,6 +656,33 @@ function WbPanel() {
             }) : null
         ]
     }, i));
+
+    const doGhPlan = async () => {
+        const url = (ghUrl || "").trim();
+        if (!url) return;
+        setGhBusy("plan"); setGhMsg("正在读取 release…"); setGhData(null);
+        try {
+            const r = await ghPlan(url);
+            if (!r || !r.ok) { setGhMsg("分析失败：" + ((r && r.error) || "未知错误")); return; }
+            setGhData(r);
+            const n = (r.releases || []).length;
+            const inst = r.installed ? ("，已装 v" + (r.installed.version || "?")) : "，未安装";
+            setGhMsg(r.repo + " · 最近 " + n + " 个 release" + inst + (r.update ? (" · " + r.update) : ""));
+        } catch (e) {
+            setGhMsg("分析失败：" + String(e));
+        } finally { setGhBusy(""); }
+    };
+    const doGhInstall = async (tag, asset) => {
+        setGhBusy(asset || tag); setGhMsg("正在下载并安装…");
+        try {
+            const r = await ghInstall(ghUrl.trim(), tag || "", asset || "");
+            if (!r || !r.ok) { setGhMsg("安装失败：" + ((r && r.error) || "未知错误")); return; }
+            setGhMsg("已装 " + (r.name || r.id) + " v" + (r.version || "?") + (r.backup ? "，旧版已备份" : "")
+                     + (r.restarting ? "，2 秒后重启 Decky" : ""));
+        } catch (e) {
+            setGhMsg("安装失败：" + String(e));
+        } finally { setGhBusy(""); }
+    };
 
     const updText = (function () {
         if (!upd) return "";
