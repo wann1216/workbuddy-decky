@@ -12,6 +12,14 @@
 
 ---
 
+## v1.1.1：对话滚动条加宽内移（2026-12-17）
+
+掌机用模拟鼠标时，「对话」区域右侧的滚动条太细、太贴面板边缘，按不到也拖不动。
+现在滚动条加宽到 18px、轨道/滑块配色加深、滑块最小 48px 高，容器右侧再留 8px 边距。
+只改前端样式（`plugin/index.js` 的 `.wb-chat-scroll` CSS + `scrollStyle.marginRight`），不动数据和后端。
+
+---
+
 ## v1.1.0：对话里发 GitHub 链接直接装插件
 
 在 WorkBuddy 对话框里粘一个仓库地址（如 `https://github.com/DeckThemes/SDH-CssLoader`），

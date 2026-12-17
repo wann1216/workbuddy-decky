@@ -71,6 +71,27 @@ const WB_CSS = `
   box-shadow: none !important;
   transform: none !important;
 }
+/* 对话滚动条：掌机上用模拟鼠标拖，默认/原生太细且贴边，拖不住。
+   加宽到 18px、加深轨道、拖块留足高度，同时容器右侧留出 8px 让滑动条离开面板边缘。
+   （不要用标准 scrollbar-color/scrollbar-width，Chromium 一旦设置就会忽略 ::-webkit-scrollbar 定制。） */
+.wb-chat-scroll::-webkit-scrollbar {
+  width: 18px;
+  height: 18px;
+}
+.wb-chat-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.10);
+  border-radius: 9px;
+  margin: 2px 0;
+}
+.wb-chat-scroll::-webkit-scrollbar-thumb {
+  background: rgba(203, 213, 225, 0.75);
+  border-radius: 9px;
+  min-height: 48px;
+}
+.wb-chat-scroll::-webkit-scrollbar-thumb:hover,
+.wb-chat-scroll::-webkit-scrollbar-thumb:active {
+  background: #38bdf8;
+}
 `;
 const ELLIPSIS = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"};
 const scrollStyle = {
@@ -79,6 +100,7 @@ const scrollStyle = {
     overflowX: "hidden",
     padding: "8px 10px",
     marginTop: "0",
+    marginRight: "8px",
     boxSizing: "border-box",
     background: "rgba(255,255,255,0.045)",
     border: "1px solid rgba(255,255,255,0.09)",
@@ -730,7 +752,7 @@ function WbPanel() {
                         })
                     }) : null,
                     SP_JSX.jsx(DFL.PanelSectionRow, {
-                        children: SP_JSX.jsx("div", {ref: scrollRef, style: scrollStyle, children: rows.length ? rows : SP_JSX.jsx("div", {style: hintStyle, children: "和 WorkBuddy 说点什么吧（回答会尽量简短）"})})
+                        children: SP_JSX.jsx("div", {className: "wb-chat-scroll", ref: scrollRef, style: scrollStyle, children: rows.length ? rows : SP_JSX.jsx("div", {style: hintStyle, children: "和 WorkBuddy 说点什么吧（回答会尽量简短）"})})
                     }),
                     rows.length ? SP_JSX.jsx(DFL.PanelSectionRow, {
                         style: {paddingTop: "0px", paddingBottom: "2px"},
