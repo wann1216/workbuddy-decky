@@ -12,10 +12,13 @@
 
 ---
 
-## v1.1.1：对话滚动条加宽内移（2026-12-17）
+## v1.1.2：对话滚动条加宽内移（2026-12-17）
 
 掌机用模拟鼠标时，「对话」区域右侧的滚动条太细、太贴面板边缘，按不到也拖不动。
 现在滚动条加宽到 18px、轨道/滑块配色加深、滑块最小 48px 高，容器右侧再留 8px 边距。
+踩坑：Steam QAM 的 BasicUI 有一条全局 `::-webkit-scrollbar { display: none }`，会把自定义滚动条一起隐藏，
+所以 `.wb-chat-scroll::-webkit-scrollbar(-track/-thumb)` 必须 `display: block !important`（并加 `!important` 宽度）才能顶出来；
+同时不要设标准 `scrollbar-color/scrollbar-width`（Chromium 一旦设置就会忽略 `::-webkit-scrollbar` 定制）。
 只改前端样式（`plugin/index.js` 的 `.wb-chat-scroll` CSS + `scrollStyle.marginRight`），不动数据和后端。
 
 ---

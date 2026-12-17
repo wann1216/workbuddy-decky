@@ -73,17 +73,24 @@ const WB_CSS = `
 }
 /* 对话滚动条：掌机上用模拟鼠标拖，默认/原生太细且贴边，拖不住。
    加宽到 18px、加深轨道、拖块留足高度，同时容器右侧留出 8px 让滑动条离开面板边缘。
-   （不要用标准 scrollbar-color/scrollbar-width，Chromium 一旦设置就会忽略 ::-webkit-scrollbar 定制。） */
+   注意：Steam QAM 的 BasicUI 有全局 ::-webkit-scrollbar { display: none }，
+   必须用 display:block !important 才能让自定义滚动条显示出来；
+   也不要加标准 scrollbar-color/scrollbar-width，Chromium 一旦设置就会忽略 ::-webkit-scrollbar 定制。 */
 .wb-chat-scroll::-webkit-scrollbar {
-  width: 18px;
-  height: 18px;
+  display: block !important;
+  width: 18px !important;
+  height: 18px !important;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
 }
 .wb-chat-scroll::-webkit-scrollbar-track {
+  display: block !important;
   background: rgba(255, 255, 255, 0.10);
   border-radius: 9px;
   margin: 2px 0;
 }
 .wb-chat-scroll::-webkit-scrollbar-thumb {
+  display: block !important;
   background: rgba(203, 213, 225, 0.75);
   border-radius: 9px;
   min-height: 48px;
